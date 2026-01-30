@@ -44,6 +44,8 @@ export function ParticipantsPanel(props: {
 }) {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
   const [activeDragId, setActiveDragId] = React.useState<string | null>(null);
+  const [expandedByAgentId, setExpandedByAgentId] = React
+    .useState<Record<string, boolean>>({});
 
   const activeIds = props.data.active.map((p) => p.agentId);
   const availableIds = props.data.available.map((p) => p.agentId);
@@ -56,6 +58,10 @@ export function ParticipantsPanel(props: {
   }, [props.data.active, props.data.available]);
 
   const dragged = activeDragId ? allById.get(activeDragId) : undefined;
+
+  const toggleExpanded = React.useCallback((agentId: string) => {
+    setExpandedByAgentId((prev) => ({ ...prev, [agentId]: !prev[agentId] }));
+  }, []);
 
   function findContainer(id: string): "active" | "available" | null {
     if (activeIds.includes(id)) return "active";
@@ -120,6 +126,8 @@ export function ParticipantsPanel(props: {
           containerId="active"
           ids={activeIds}
           items={props.data.active}
+          expandedByAgentId={expandedByAgentId}
+          onToggleExpanded={toggleExpanded}
           emptyHint="Drag AIs here to include them."
           saving={props.saving}
           onClear={props.data.active.length ? async () => await commit({ active: [], available: [...props.data.available, ...props.data.active] }) : undefined}
@@ -131,6 +139,8 @@ export function ParticipantsPanel(props: {
           containerId="available"
           ids={availableIds}
           items={props.data.available}
+          expandedByAgentId={expandedByAgentId}
+          onToggleExpanded={toggleExpanded}
           emptyHint="No available participants."
           saving={props.saving}
         />
@@ -149,6 +159,8 @@ function ParticipantsCard(props: {
   containerId: "active" | "available";
   ids: string[];
   items: Participant[];
+  expandedByAgentId: Record<string, boolean>;
+  onToggleExpanded: (agentId: string) => void;
   emptyHint: string;
   saving: boolean;
   onClear?: () => void | Promise<void>;
@@ -173,7 +185,12 @@ function ParticipantsCard(props: {
             {props.items.length ? (
               <div className="space-y-2">
                 {props.items.map((p) => (
-                  <SortableParticipant key={p.agentId} participant={p} />
+                  <SortableParticipant
+                    key={p.agentId}
+                    participant={p}
+                    expanded={Boolean(props.expandedByAgentId[p.agentId])}
+                    onToggleExpanded={() => props.onToggleExpanded(p.agentId)}
+                  />
                 ))}
               </div>
             ) : (
@@ -201,24 +218,56 @@ function DroppableContainer(props: { id: string; children: React.ReactNode }) {
   );
 }
 
-function SortableParticipant(props: { participant: Participant }) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
-    useSortable({ id: props.participant.agentId });
+function SortableParticipant(props: {
+  participant: Participant;
+  expanded: boolean;
+  onToggleExpanded: () => void;
+}) {
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    setActivatorNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id: props.participant.agentId });
 
   return (
     <div
       ref={setNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition }}
       className={cn(isDragging && "opacity-50")}
-      {...attributes}
-      {...listeners}
     >
-      <ParticipantRow participant={props.participant} />
+      <ParticipantRow
+        participant={props.participant}
+        expanded={props.expanded}
+        onToggleExpanded={props.onToggleExpanded}
+        dragHandle={{
+          setActivatorNodeRef: setActivatorNodeRef as unknown as (
+            node: HTMLButtonElement | null,
+          ) => void,
+          attributes: attributes as unknown as React.HTMLAttributes<HTMLButtonElement>,
+          listeners: (listeners ?? {}) as unknown as Record<string, unknown>,
+        }}
+      />
     </div>
   );
 }
 
-function ParticipantRow(props: { participant: Participant; dragging?: boolean }) {
+type DragHandle = {
+  setActivatorNodeRef: (node: HTMLButtonElement | null) => void;
+  attributes: React.HTMLAttributes<HTMLButtonElement>;
+  listeners: Record<string, unknown>;
+};
+
+function ParticipantRow(props: {
+  participant: Participant;
+  dragging?: boolean;
+  expanded?: boolean;
+  onToggleExpanded?: () => void;
+  dragHandle?: DragHandle;
+}) {
   const agent = props.participant.agent;
   const title = agent.name?.trim() || "AI";
   const meta = [
@@ -229,24 +278,59 @@ function ParticipantRow(props: { participant: Participant; dragging?: boolean })
     .filter(Boolean)
     .join(" · ");
   const desc = agent.characterDescription?.trim();
+  const expanded = Boolean(props.expanded);
 
   return (
     <div
       className={cn(
-        "rounded-lg border border-white/10 bg-black/20 p-3",
+        "rounded-lg border border-white/10 bg-black/20 px-3 py-2",
         props.dragging && "border-white/20 bg-black/30",
       )}
     >
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          {props.dragHandle ? (
+            <button
+              type="button"
+              ref={props.dragHandle.setActivatorNodeRef}
+              className={cn(
+                "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-white/40 hover:bg-white/10 hover:text-white/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40",
+                props.dragging && "opacity-60",
+              )}
+              aria-label="Drag participant"
+              {...props.dragHandle.attributes}
+              {...props.dragHandle.listeners}
+              onClick={(e) => e.preventDefault()}
+            >
+              <span className="text-sm leading-none">⋮⋮</span>
+            </button>
+          ) : null}
+
           <div className="truncate text-sm font-semibold text-white/90">
             {title}
           </div>
-          <div className="mt-0.5 truncate text-xs text-white/60">{meta}</div>
         </div>
+
+        {props.onToggleExpanded ? (
+          <button
+            type="button"
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-white/50 hover:bg-white/10 hover:text-white/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
+            aria-label={expanded ? "Collapse details" : "Expand details"}
+            aria-expanded={expanded}
+            onClick={props.onToggleExpanded}
+          >
+            <span className="text-sm leading-none">{expanded ? "▾" : "▸"}</span>
+          </button>
+        ) : null}
       </div>
-      {desc ? (
-        <div className="mt-2 line-clamp-3 text-xs text-white/70">{desc}</div>
+
+      {expanded ? (
+        <div className="mt-2 space-y-2">
+          {meta ? <div className="text-xs text-white/60">{meta}</div> : null}
+          {desc ? (
+            <div className="line-clamp-4 text-xs text-white/70">{desc}</div>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );

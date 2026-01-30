@@ -1,17 +1,24 @@
-FROM node:20-bookworm-slim AS deps
+FROM node:20-bookworm-slim AS base
 WORKDIR /app
 
 ENV NEXT_TELEMETRY_DISABLED=1
+
+# Prisma's query engine depends on OpenSSL. The slim images don't include the
+# `openssl` CLI by default, which can cause noisy warnings and (in some setups)
+# runtime incompatibilities. Install OpenSSL and CA certificates for reliability.
+RUN apt-get update -y \
+  && apt-get install -y --no-install-recommends openssl ca-certificates \
+  && rm -rf /var/lib/apt/lists/*
+
+
+FROM base AS deps
 
 COPY package.json package-lock.json ./
 COPY prisma ./prisma
 RUN npm ci
 
 
-FROM node:20-bookworm-slim AS builder
-WORKDIR /app
-
-ENV NEXT_TELEMETRY_DISABLED=1
+FROM base AS builder
 
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
@@ -20,11 +27,9 @@ RUN npx prisma generate
 RUN npm run build
 
 
-FROM node:20-bookworm-slim AS runner
-WORKDIR /app
+FROM base AS runner
 
 ENV NODE_ENV=production
-ENV NEXT_TELEMETRY_DISABLED=1
 ENV PORT=54321
 ENV HOSTNAME=0.0.0.0
 
