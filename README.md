@@ -53,6 +53,8 @@ docker compose up --build
 ## Dev mode (hot reload)
 ### Option A: run locally (fastest)
 
+Requires **Node 24+**.
+
 ```bash
 npm install
 npm run dev

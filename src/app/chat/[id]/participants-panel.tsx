@@ -2,15 +2,23 @@
 
 import * as React from "react";
 import {
+  type CollisionDetection,
   DndContext,
   DragEndEvent,
   DragOverlay,
   PointerSensor,
   closestCenter,
+  pointerWithin,
+  useDroppable,
   useSensor,
   useSensors,
 } from "@dnd-kit/core";
-import { SortableContext, arrayMove, useSortable } from "@dnd-kit/sortable";
+import {
+  SortableContext,
+  arrayMove,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 
 import { cn } from "@/lib/utils";
@@ -58,9 +66,21 @@ export function ParticipantsPanel(props: {
   }, [props.data.active, props.data.available]);
 
   const dragged = activeDragId ? allById.get(activeDragId) : undefined;
+  const draggedExpanded = dragged ? Boolean(expandedByAgentId[dragged.agentId]) : false;
 
   const toggleExpanded = React.useCallback((agentId: string) => {
     setExpandedByAgentId((prev) => ({ ...prev, [agentId]: !prev[agentId] }));
+  }, []);
+
+  const collisionDetection: CollisionDetection = React.useCallback((args) => {
+    // Prefer item collisions (agent ids) over the large container droppables.
+    const pointerCollisions = pointerWithin(args);
+    const itemPointer = pointerCollisions.filter(
+      (c) => c.id !== "active" && c.id !== "available",
+    );
+    if (itemPointer.length > 0) return itemPointer;
+    if (pointerCollisions.length > 0) return pointerCollisions;
+    return closestCenter(args);
   }, []);
 
   function findContainer(id: string): "active" | "available" | null {
@@ -78,7 +98,7 @@ export function ParticipantsPanel(props: {
     <div className="space-y-4">
       <DndContext
         sensors={sensors}
-        collisionDetection={closestCenter}
+        collisionDetection={collisionDetection}
         onDragStart={(event) => setActiveDragId(String(event.active.id))}
         onDragCancel={() => setActiveDragId(null)}
         onDragEnd={async (event: DragEndEvent) => {
@@ -97,7 +117,15 @@ export function ParticipantsPanel(props: {
             const list = from === "active" ? next.active : next.available;
             const oldIndex = list.findIndex((p) => p.agentId === activeId);
             const newIndex = list.findIndex((p) => p.agentId === overId);
-            if (oldIndex < 0 || newIndex < 0) return;
+            if (oldIndex < 0) return;
+            if (newIndex < 0) {
+              // If the "over" target is the container (whitespace), treat it as "move to end".
+              const moved = arrayMove(list, oldIndex, list.length - 1);
+              if (from === "active") next.active = moved;
+              else next.available = moved;
+              await commit(next);
+              return;
+            }
             const moved = arrayMove(list, oldIndex, newIndex);
             if (from === "active") next.active = moved;
             else next.available = moved;
@@ -146,7 +174,13 @@ export function ParticipantsPanel(props: {
         />
 
         <DragOverlay>
-          {dragged ? <ParticipantRow participant={dragged} dragging /> : null}
+          {dragged ? (
+            <ParticipantRow
+              participant={dragged}
+              dragging
+              expanded={draggedExpanded}
+            />
+          ) : null}
         </DragOverlay>
       </DndContext>
     </div>
@@ -180,7 +214,7 @@ function ParticipantsCard(props: {
       </div>
 
       <div className="mt-3">
-        <SortableContext items={[props.containerId, ...props.ids]}>
+        <SortableContext items={props.ids} strategy={verticalListSortingStrategy}>
           <DroppableContainer id={props.containerId}>
             {props.items.length ? (
               <div className="space-y-2">
@@ -206,8 +240,7 @@ function ParticipantsCard(props: {
 }
 
 function DroppableContainer(props: { id: string; children: React.ReactNode }) {
-  // dnd-kit requires droppable containers to exist in the SortableContext item list.
-  const { setNodeRef, isOver } = useSortable({ id: props.id, disabled: true });
+  const { setNodeRef, isOver } = useDroppable({ id: props.id });
   return (
     <div
       ref={setNodeRef}
