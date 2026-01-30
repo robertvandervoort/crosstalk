@@ -1,0 +1,22 @@
+services:
+  app:
+    build:
+      context: .
+      target: deps
+    command:
+      [
+        "sh",
+        "-c",
+        "npx prisma generate && npx prisma migrate deploy && npm run dev -- -H 0.0.0.0",
+      ]
+    environment:
+      NODE_ENV: development
+      # Reliable file watching with bind mounts on macOS/Windows Docker Desktop.
+      WATCHPACK_POLLING: "true"
+      CHOKIDAR_USEPOLLING: "true"
+    volumes:
+      - .:/app
+      - /app/node_modules
+      - /app/.next
+
+

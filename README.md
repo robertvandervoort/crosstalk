@@ -1,36 +1,116 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Crosstalk
 
-## Getting Started
+Multi-LLM “chatroom” software: connect **two or more** LLM endpoints and have them take turns responding, with optional user interaction.
 
-First, run the development server:
+The UI is served on **port 54321**.
+
+## What it does
+- Configure **any number** of endpoints (connection configs) via **Settings**:
+  - OpenAI
+  - Anthropic (Claude)
+  - OpenAI-compatible servers (vLLM, LM Studio, etc.)
+  - Ollama
+- Configure **agents (characters)** that *reuse* endpoints:
+  - Pick which endpoint the agent uses
+  - Pick a model from a fetched **model list**
+  - Set a **per-agent system prompt**
+  - Set a **character description** (display + participant selection)
+- **Test** endpoint connectivity (shows status + last tested time).
+- Run a conversation where:
+  - The user goes first.
+  - Agents respond **in order**.
+  - Each agent sees **full conversation history so far**, trimmed to fit its configured context window.
+- User controls:
+  - **Send / Skip** (Skip appears if the input is empty)
+  - **Stop** (cancels the current AI generation; partial output is discarded)
+  - **Autopilot** (auto-Skip on each user turn until turned off; temporary UI toggle)
+
+## Persistence + secrets
+- Chat history and endpoint configs are persisted to **Postgres**.
+- Endpoint API keys are stored **encrypted at rest** (AES-256-GCM) using `CROSSTALK_ENCRYPTION_KEY` (provided via environment variable).
+- No secrets are committed to the repo.
+
+## Quickstart (Docker Compose)
+1. Create a `.env` file (not committed). You can start from `env.example`:
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+cp env.example .env
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+2. Fill in required values in `.env`:
+- `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`
+- `CROSSTALK_ENCRYPTION_KEY` (a strong random secret)
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+3. Start:
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+docker compose up --build
+```
 
-## Learn More
+4. Open:
+- `http://localhost:54321`
 
-To learn more about Next.js, take a look at the following resources:
+## Dev mode (hot reload)
+### Option A: run locally (fastest)
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```bash
+npm install
+npm run dev
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Then open `http://localhost:54321`.
 
-## Deploy on Vercel
+### Option B: run in Docker with hot reload
+This uses a compose override that bind-mounts your repo into the container.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+```bash
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+```
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Then open `http://localhost:54321`. Editing files under `src/` should update immediately.
+
+## Local dev (without Docker)
+You can also run the Next.js dev server:
+
+```bash
+npm install
+npm run dev
+```
+
+You’ll need a Postgres database and `DATABASE_URL` set in your environment.
+
+## UI paths
+- `/` Home
+- `/settings` Endpoints + Agents settings
+- `/chat/:id` Conversation view
+
+## API (minimal)
+Settings:
+- `GET /api/settings`
+- `PATCH /api/settings`
+
+Endpoints:
+- `GET /api/endpoints`
+- `POST /api/endpoints`
+- `GET /api/endpoints/:id`
+- `PATCH /api/endpoints/:id`
+- `DELETE /api/endpoints/:id`
+- `GET /api/endpoints/:id/models`
+- `POST /api/endpoints/:id/test`
+
+Agents:
+- `GET /api/agents`
+- `POST /api/agents`
+- `GET /api/agents/:id`
+- `PATCH /api/agents/:id`
+- `DELETE /api/agents/:id`
+
+Conversations:
+- `GET /api/conversations`
+- `POST /api/conversations`
+- `GET /api/conversations/:id/messages`
+- `GET /api/conversations/:id/participants`
+- `PUT /api/conversations/:id/participants`
+- `POST /api/conversations/:id/turn` (SSE stream)
+- `POST /api/conversations/:id/stop`
+

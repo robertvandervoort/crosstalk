@@ -1,0 +1,311 @@
+import type { Message as DbMessage } from "@prisma/client";
+
+import { prisma } from "@/lib/db";
+import { activeRuns } from "@/lib/orchestrator/activeRuns";
+import { getUserName } from "@/lib/repos/appSettings";
+import { getEndpointForUse } from "@/lib/repos/endpoints";
+import { getConversationParticipants } from "@/lib/repos/conversationParticipants";
+import { createAdapterForEndpoint, withSystemPrompt } from "@/lib/providers";
+import type { ChatMessage } from "@/lib/providers/types";
+import { trimMessagesToContextWindow } from "@/lib/llm/context";
+
+export const runtime = "nodejs";
+
+type TurnRequestBody = {
+  userText?: string;
+};
+
+function dbMessagesToMultiAgentChatMessages(
+  messages: DbMessage[],
+  agentNameById: Record<string, string>,
+  userName: string,
+): ChatMessage[] {
+  return messages.map((m) => {
+    if (m.role === "USER")
+      return { role: "user", content: `${userName}: ${m.content}` };
+    if (m.role === "SYSTEM") return { role: "system", content: m.content };
+
+    // Multi-agent chats: many servers/models behave poorly when the last message
+    // is an `assistant` role. Convert prior assistant utterances into `user`
+    // messages with speaker attribution so each agent can respond naturally.
+    const speakerId = (m as any).agentId ?? m.endpointId;
+    const speaker = speakerId ? agentNameById[String(speakerId)] : undefined;
+    const prefix = speaker ? `${speaker}: ` : "AI: ";
+    return { role: "user", content: `${prefix}${m.content}` };
+  });
+}
+
+function sseEncode(event: string, data: unknown): Uint8Array {
+  const encoder = new TextEncoder();
+  return encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+}
+
+export async function POST(
+  request: Request,
+  { params }: { params: Promise<{ id: string }> },
+) {
+  const { id: conversationId } = await params;
+
+  if (activeRuns.has(conversationId)) {
+    return new Response("Conversation already running", { status: 409 });
+  }
+
+  const abortController = new AbortController();
+  activeRuns.set(conversationId, {
+    conversationId,
+    abortController,
+    startedAt: Date.now(),
+  });
+
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const send = (event: string, data: unknown) =>
+        controller.enqueue(sseEncode(event, data));
+
+      const cleanup = () => {
+        activeRuns.delete(conversationId);
+      };
+
+      const run = (async () => {
+        // Ensure conversation exists.
+        const convo = await prisma.conversation.findUnique({
+          where: { id: conversationId },
+        });
+        if (!convo) {
+          send("error", { message: "Conversation not found" });
+          return;
+        }
+
+        const body = (await request.json().catch(() => ({}))) as TurnRequestBody;
+        const userText = (body.userText ?? "").trim();
+
+        const userName = await getUserName();
+
+        const enabledAgents = await prisma.agent.findMany({
+          where: { enabled: true, endpoint: { enabled: true } },
+          orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+          include: { endpoint: true },
+        });
+
+        if (enabledAgents.length === 0) {
+          send("error", { message: "No enabled agents configured" });
+          return;
+        }
+
+        // Use per-conversation active participants + ordering. If none are configured yet,
+        // fallback to enabled endpoints (legacy behavior).
+        const participants = await getConversationParticipants(conversationId);
+        const activeAgentIds = participants.active.map((p) => p.agentId);
+
+        // Important: `getConversationParticipants()` returns a UI-focused shape and
+        // does NOT include agent fields like `systemPrompt` or `contextWindowTokens`.
+        // Load full Agent records (and their Endpoint connection) for generation.
+        const agentsInOrder =
+          activeAgentIds.length > 0
+            ? await (async () => {
+                const rows = await prisma.agent.findMany({
+                  where: { id: { in: activeAgentIds }, enabled: true, endpoint: { enabled: true } },
+                  include: { endpoint: true },
+                });
+                const byId = new Map(rows.map((a) => [a.id, a]));
+                return activeAgentIds
+                  .map((id) => byId.get(id))
+                  .filter(Boolean) as any[];
+              })()
+            : (enabledAgents as any[]);
+
+        if (agentsInOrder.length === 0) {
+          send("error", { message: "No active participants configured" });
+          return;
+        }
+
+        const allAgents = await prisma.agent.findMany({
+          select: { id: true, name: true },
+        });
+        const agentNameById = Object.fromEntries(
+          allAgents.map((a) => [a.id, String(a.name || "").trim() || "AI"]),
+        ) as Record<string, string>;
+
+        const turnRun = await prisma.run.create({
+          data: {
+            conversationId,
+            status: "RUNNING",
+            userMessageId: null,
+          },
+        });
+
+        send("run_started", { runId: turnRun.id, conversationId });
+
+        let userMessageId: string | null = null;
+        if (userText) {
+          const userMsg = await prisma.message.create({
+            data: {
+              conversationId,
+              role: "USER",
+              content: userText,
+            },
+          });
+          userMessageId = userMsg.id;
+          await prisma.run.update({
+            where: { id: turnRun.id },
+            data: { userMessageId },
+          });
+          send("user_message", { id: userMsg.id, content: userMsg.content });
+        } else {
+          send("user_skipped", {});
+        }
+
+        const history = await prisma.message.findMany({
+          where: { conversationId },
+          orderBy: { createdAt: "asc" },
+        });
+        const historyMessages: DbMessage[] = history.slice();
+
+        for (const agent of agentsInOrder as any[]) {
+          if (abortController.signal.aborted) {
+            send("stopped", {});
+            await prisma.run.update({
+              where: { id: turnRun.id },
+              data: { status: "STOPPED", finishedAt: new Date() },
+            });
+            return;
+          }
+
+          if (!agent.selectedModel) {
+            send("agent_error", {
+              agentId: agent.id,
+              message: "Agent has no selected model",
+            });
+            continue;
+          }
+
+          let adapter:
+            | ReturnType<typeof createAdapterForEndpoint>
+            | null = null;
+          try {
+            const { endpoint, apiKey } = await getEndpointForUse(agent.endpointId);
+            adapter = createAdapterForEndpoint({ endpoint, apiKey });
+          } catch (err) {
+            const message =
+              err instanceof Error ? err.message : "Failed to initialize endpoint";
+            send("agent_error", { agentId: agent.id, message });
+            continue;
+          }
+
+          const multiAgent = dbMessagesToMultiAgentChatMessages(
+            historyMessages,
+            agentNameById,
+            userName,
+          );
+          const withSystem = withSystemPrompt(multiAgent, agent.systemPrompt);
+          const trimmed = trimMessagesToContextWindow({
+            messages: withSystem,
+            contextWindowTokens: agent.contextWindowTokens,
+          });
+
+          send("agent_started", {
+            agentId: agent.id,
+            agentName: String(agent.name || "").trim() || "AI",
+            model: agent.selectedModel,
+            estimatedInputTokens: trimmed.estimatedInputTokens,
+            trimmed: trimmed.wasTrimmed,
+          });
+
+          let output = "";
+          try {
+            for await (const delta of adapter.streamChat({
+              model: agent.selectedModel,
+              messages: trimmed.messages,
+              signal: abortController.signal,
+            })) {
+              if (abortController.signal.aborted) break;
+              output += delta;
+              send("agent_delta", { agentId: agent.id, delta });
+            }
+          } catch (err) {
+            if (abortController.signal.aborted) {
+              // Discard partial output per requirements.
+              send("stopped", {});
+              await prisma.run.update({
+                where: { id: turnRun.id },
+                data: { status: "STOPPED", finishedAt: new Date() },
+              });
+              return;
+            }
+            const message =
+              err instanceof Error ? err.message : "Unknown provider error";
+            send("agent_error", { agentId: agent.id, message });
+            continue;
+          }
+
+          if (abortController.signal.aborted) {
+            // Discard partial output per requirements.
+            send("stopped", {});
+            await prisma.run.update({
+              where: { id: turnRun.id },
+              data: { status: "STOPPED", finishedAt: new Date() },
+            });
+            return;
+          }
+
+          const finalText = output.trim();
+          if (!finalText) {
+            send("agent_finished", { agentId: agent.id, empty: true });
+            continue;
+          }
+
+          const msg = await prisma.message.create({
+            data: {
+              conversationId,
+              role: "ASSISTANT",
+              endpointId: agent.endpointId,
+              agentId: agent.id,
+              content: finalText,
+            },
+          });
+          historyMessages.push(msg);
+          send("agent_finished", { agentId: agent.id, messageId: msg.id });
+        }
+
+        await prisma.run.update({
+          where: { id: turnRun.id },
+          data: { status: "COMPLETED", finishedAt: new Date() },
+        });
+
+        send("run_finished", { runId: turnRun.id, conversationId, userMessageId });
+      })()
+        .catch(async (err) => {
+          const message = err instanceof Error ? err.message : "Unknown error";
+          try {
+            controller.enqueue(sseEncode("error", { message }));
+          } catch {
+            // ignore
+          }
+        })
+        .finally(() => {
+          cleanup();
+          try {
+            controller.close();
+          } catch {
+            // ignore
+          }
+        });
+
+      void run;
+    },
+    cancel() {
+      abortController.abort("client_disconnected");
+      activeRuns.delete(conversationId);
+    },
+  });
+
+  return new Response(stream, {
+    headers: {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+    },
+  });
+}
+
+

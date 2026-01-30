@@ -1,0 +1,49 @@
+import { deleteAgent, getAgentPublic, updateAgent } from "@/lib/repos/agents";
+
+export const runtime = "nodejs";
+
+export async function GET(
+  _request: Request,
+  { params }: { params: Promise<{ id: string }> },
+) {
+  const { id } = await params;
+  const agent = await getAgentPublic(id);
+  if (!agent) return new Response("Not found", { status: 404 });
+  return Response.json({ agent });
+}
+
+export async function PATCH(
+  request: Request,
+  { params }: { params: Promise<{ id: string }> },
+) {
+  const { id } = await params;
+  const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+
+  const patch: Record<string, unknown> = {};
+  if (body.endpointId !== undefined) patch.endpointId = String(body.endpointId);
+  if (body.name !== undefined) patch.name = String(body.name);
+  if (body.characterDescription !== undefined)
+    patch.characterDescription = String(body.characterDescription ?? "");
+  if (body.systemPrompt !== undefined) patch.systemPrompt = String(body.systemPrompt ?? "");
+  if (body.selectedModel !== undefined)
+    patch.selectedModel = body.selectedModel ? String(body.selectedModel) : null;
+  if (body.contextWindowTokens !== undefined)
+    patch.contextWindowTokens =
+      body.contextWindowTokens === null ? null : Number(body.contextWindowTokens);
+  if (body.enabled !== undefined) patch.enabled = Boolean(body.enabled);
+  if (body.sortOrder !== undefined) patch.sortOrder = Number(body.sortOrder);
+
+  const agent = await updateAgent(id, patch as any);
+  return Response.json({ agent });
+}
+
+export async function DELETE(
+  _request: Request,
+  { params }: { params: Promise<{ id: string }> },
+) {
+  const { id } = await params;
+  await deleteAgent(id);
+  return new Response(null, { status: 204 });
+}
+
+
