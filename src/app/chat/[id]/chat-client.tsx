@@ -63,6 +63,10 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
   const [autopilot, setAutopilot] = React.useState(false);
 
   const streamAbortRef = React.useRef<AbortController | null>(null);
+  // Refs for race-free checks inside timers/async code.
+  const runningRef = React.useRef(false);
+  const autopilotRef = React.useRef(false);
+  const inputRef = React.useRef("");
   const bottomRef = React.useRef<HTMLDivElement | null>(null);
 
   const agentNameById = React.useMemo(() => {
@@ -105,34 +109,40 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
   React.useEffect(() => {
     if (!autopilot) return;
     if (!isUsersTurn) return;
-    if (running) return;
+    if (runningRef.current) return;
+    if (inputRef.current.trim()) return; // if user started typing, don't auto-skip
 
     // Give UI a moment to render the “your turn” state before auto-skipping.
     const t = window.setTimeout(() => {
-      if (!autopilot) return;
-      if (input.trim()) return; // if user started typing, don't auto-skip
-      void startTurn("");
+      if (!autopilotRef.current) return;
+      if (runningRef.current) return;
+      if (inputRef.current.trim()) return; // if user started typing, don't auto-skip
+      void startTurn(undefined, true);
     }, 200);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autopilot, isUsersTurn, running]);
+  }, [autopilot, isUsersTurn, input]);
 
-  async function startTurn(userText: string) {
-    if (running) return;
+  async function startTurn(userText?: string, autopilotMode?: boolean) {
+    if (runningRef.current) return;
+    runningRef.current = true;
     setError(null);
     setRunning(true);
     // Clear old transient per-agent errors when starting a new turn.
     setMessages((prev) => prev.filter((m) => !m.error));
 
+    const text = (userText ?? "").trim();
+    const wantsAutopilot = Boolean(autopilotMode);
+
     // Optimistically render the user message if present.
-    if (userText.trim()) {
+    if (text) {
       setMessages((prev) => [
         ...prev,
         {
           key: `local-user-${Date.now()}`,
           role: "user",
           agentId: null,
-          content: userText.trim(),
+          content: text,
         },
       ]);
     }
@@ -141,10 +151,14 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
     streamAbortRef.current = ac;
 
     try {
+      const body: Record<string, unknown> = {};
+      if (text) body.userText = text;
+      if (wantsAutopilot) body.autopilot = true;
+
       const res = await fetch(`/api/conversations/${conversationId}/turn`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userText }),
+        body: JSON.stringify(body),
         signal: ac.signal,
       });
       if (!res.ok || !res.body) {
@@ -285,15 +299,37 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
         return [...toRenderMessages(latest.messages), ...transientErrors];
       });
     } catch (e) {
+      // `stop()` aborts the client-side stream to return control immediately; don't show this as an error.
+      if ((e as any)?.name === "AbortError") return;
       setError(e instanceof Error ? e.message : "Turn failed");
     } finally {
       streamAbortRef.current = null;
+      runningRef.current = false;
       setRunning(false);
     }
   }
 
   async function stop() {
     setError(null);
+    // In autopilot mode, "Stop" should return control to the user (pause the AI-only loop).
+    autopilotRef.current = false;
+    setAutopilot(false);
+    // Abort the client-side stream immediately so the UI returns to "your turn" right away.
+    try {
+      streamAbortRef.current?.abort();
+    } catch {
+      // ignore
+    }
+    streamAbortRef.current = null;
+    // Discard any partial streaming message per requirements.
+    setMessages((prev) => {
+      const next = prev.slice();
+      const last = next[next.length - 1];
+      if (last?.streaming) next.pop();
+      return next;
+    });
+    runningRef.current = false;
+    setRunning(false);
     try {
       await fetch(`/api/conversations/${conversationId}/stop`, { method: "POST" });
     } catch (e) {
@@ -352,7 +388,13 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
               type="checkbox"
               className="h-4 w-4 accent-white"
               checked={autopilot}
-              onChange={(e) => setAutopilot(e.target.checked)}
+              onChange={(e) => {
+                const next = e.target.checked;
+                autopilotRef.current = next;
+                setAutopilot(next);
+                // When disabling autopilot, stop the continuous run immediately.
+                if (!next && runningRef.current) void stop();
+              }}
               disabled={!isUsersTurn && !autopilot}
             />
             Autopilot
@@ -454,7 +496,10 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
               <textarea
                 className="min-h-20 rounded-md border border-white/10 bg-black/20 px-3 py-2 text-sm outline-none focus:border-white/30 disabled:opacity-60"
                 value={input}
-                onChange={(e) => setInput(e.target.value)}
+                onChange={(e) => {
+                  inputRef.current = e.target.value;
+                  setInput(e.target.value);
+                }}
                 placeholder="Type a message…"
                 disabled={!isUsersTurn}
               />
@@ -463,8 +508,9 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
               variant="default"
               onClick={() => {
                 const text = input;
+                inputRef.current = "";
                 setInput("");
-                void startTurn(text);
+                void startTurn(text, autopilot);
               }}
               disabled={!isUsersTurn}
             >

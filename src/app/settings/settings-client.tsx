@@ -78,6 +78,13 @@ export function SettingsClient() {
   const [endpoints, setEndpoints] = React.useState<EndpointPublic[]>([]);
   const [agents, setAgents] = React.useState<AgentPublic[]>([]);
 
+  const [expandedEndpointsById, setExpandedEndpointsById] = React.useState<
+    Record<string, boolean>
+  >({});
+  const [expandedAgentsById, setExpandedAgentsById] = React.useState<
+    Record<string, boolean>
+  >({});
+
   const [modelsByEndpointId, setModelsByEndpointId] = React.useState<
     Record<string, ModelInfo[] | undefined>
   >({});
@@ -152,6 +159,20 @@ export function SettingsClient() {
   }, [refresh]);
 
   const userNameDirty = userName.trim() !== userNameSaved.trim();
+
+  const toggleEndpointExpanded = React.useCallback((endpointId: string) => {
+    setExpandedEndpointsById((prev) => ({
+      ...prev,
+      [endpointId]: !prev[endpointId],
+    }));
+  }, []);
+
+  const toggleAgentExpanded = React.useCallback((agentId: string) => {
+    setExpandedAgentsById((prev) => ({
+      ...prev,
+      [agentId]: !prev[agentId],
+    }));
+  }, []);
 
   async function loadModels(endpointId: string) {
     setError(null);
@@ -450,6 +471,8 @@ export function SettingsClient() {
                   endpoint={ep}
                   index={idx}
                   total={endpoints.length}
+                  expanded={Boolean(expandedEndpointsById[ep.id])}
+                  onToggleExpanded={() => toggleEndpointExpanded(ep.id)}
                   models={modelsByEndpointId[ep.id]}
                   testing={Boolean(testingByEndpointId[ep.id])}
                   testResult={testResultByEndpointId[ep.id]}
@@ -672,6 +695,8 @@ export function SettingsClient() {
                   agent={a}
                   index={idx}
                   total={agents.length}
+                  expanded={Boolean(expandedAgentsById[a.id])}
+                  onToggleExpanded={() => toggleAgentExpanded(a.id)}
                   endpoints={endpoints}
                   modelsByEndpointId={modelsByEndpointId}
                   onLoadModels={(endpointId) => void loadModels(endpointId)}
@@ -692,6 +717,8 @@ function EndpointCard(props: {
   endpoint: EndpointPublic;
   index: number;
   total: number;
+  expanded: boolean;
+  onToggleExpanded: () => void;
   models: ModelInfo[] | undefined;
   testing: boolean;
   testResult: string | undefined;
@@ -725,166 +752,194 @@ function EndpointCard(props: {
 
   return (
     <div className="rounded-xl border border-white/10 bg-white/5 p-5">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="space-y-1">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h4 className="text-base font-semibold">{ep.name}</h4>
-            <span className="rounded-full border border-white/10 bg-black/20 px-2 py-0.5 text-xs text-white/70">
-              {providerLabel(ep.providerType)}
-            </span>
+            <h4 className="truncate text-base font-semibold">{ep.name}</h4>
             <span className={`rounded-full border px-2 py-0.5 text-xs ${statusClasses}`}>
               {statusLabel}
             </span>
-            {ep.hasApiKey ? (
+            {props.expanded ? (
+              <span className="rounded-full border border-white/10 bg-black/20 px-2 py-0.5 text-xs text-white/70">
+                {providerLabel(ep.providerType)}
+              </span>
+            ) : null}
+            {props.expanded && ep.hasApiKey ? (
               <span className="rounded-full border border-white/10 bg-black/20 px-2 py-0.5 text-xs text-white/70">
                 API key stored
               </span>
             ) : null}
           </div>
-          <p className="text-xs text-white/50">
-            Order: {ep.sortOrder} · ID: {ep.id}
-          </p>
-          {props.testedAt ? (
+
+          {!props.expanded && ep.baseUrl ? (
+            <div className="truncate text-xs text-white/50">{ep.baseUrl}</div>
+          ) : null}
+
+          {props.expanded ? (
             <p className="text-xs text-white/50">
-              Last tested: {new Date(props.testedAt).toLocaleString()}
+              Order: {ep.sortOrder} · ID: {ep.id}
+              {props.testedAt ? (
+                <span> · Last tested: {new Date(props.testedAt).toLocaleString()}</span>
+              ) : null}
             </p>
           ) : null}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => props.onMove("up")}
-            disabled={props.index === 0}
-          >
-            Up
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => props.onMove("down")}
-            disabled={props.index === props.total - 1}
-          >
-            Down
-          </Button>
-          <Button variant="secondary" size="sm" onClick={props.onLoadModels}>
-            Load models
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={props.onTest}
-            disabled={props.testing}
-          >
-            {props.testing ? "Testing…" : "Test"}
-          </Button>
-          <Button variant="danger" size="sm" onClick={props.onDelete}>
-            Delete
-          </Button>
-        </div>
+        <button
+          type="button"
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-white/60 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
+          aria-label={props.expanded ? "Collapse details" : "Expand details"}
+          aria-expanded={props.expanded}
+          onClick={props.onToggleExpanded}
+        >
+          <span className="text-sm leading-none">{props.expanded ? "▾" : "▸"}</span>
+        </button>
       </div>
 
-      {props.testResult ? (
-        <div className="mt-3 rounded-lg border border-white/10 bg-black/20 p-3 text-xs text-white/80">
-          {props.testResult}
-        </div>
-      ) : props.testing ? (
-        <div className="mt-3 rounded-lg border border-white/10 bg-black/20 p-3 text-xs text-white/70">
-          Testing connection…
-        </div>
-      ) : null}
-
-      <div className="mt-4 grid gap-4 sm:grid-cols-2">
-        <label className="grid gap-1 text-sm">
-          <span className="text-white/80">Endpoint label</span>
-          <input
-            className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
-            defaultValue={ep.name}
-            onBlur={(e) => props.onPatch({ name: e.target.value })}
-          />
-        </label>
-
-        <label className="grid gap-1 text-sm">
-          <span className="text-white/80">Endpoint type</span>
-          <select
-            className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
-            value={ep.providerType}
-            onChange={(e) =>
-              props.onPatch({ providerType: e.target.value as ProviderType })
-            }
-          >
-            <option value="OPENAI_COMPATIBLE">
-              {providerLabel("OPENAI_COMPATIBLE")}
-            </option>
-            <option value="OPENAI">{providerLabel("OPENAI")}</option>
-            <option value="ANTHROPIC">{providerLabel("ANTHROPIC")}</option>
-            <option value="OLLAMA">{providerLabel("OLLAMA")}</option>
-          </select>
-        </label>
-
-        <label className="grid gap-1 text-sm">
-          <span className="text-white/80">Base URL</span>
-          <input
-            className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
-            defaultValue={ep.baseUrl ?? ""}
-            placeholder="(optional)"
-            onBlur={(e) => props.onPatch({ baseUrl: e.target.value || null })}
-          />
-        </label>
-
-        <label className="grid gap-1 text-sm">
-          <span className="text-white/80">Enabled</span>
-          <select
-            className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
-            value={ep.enabled ? "true" : "false"}
-            onChange={(e) => props.onPatch({ enabled: e.target.value === "true" })}
-          >
-            <option value="true">Enabled</option>
-            <option value="false">Disabled</option>
-          </select>
-        </label>
-      </div>
-
-      <div className="mt-4 grid gap-2">
-        <label className="grid gap-1 text-sm">
-          <span className="text-white/80">API key</span>
-          <input
-            className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
-            type="password"
-            value={apiKeyDraft}
-            onChange={(e) => setApiKeyDraft(e.target.value)}
-            placeholder={ep.hasApiKey ? "Enter new key to update" : "Enter key to save"}
-          />
-        </label>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => {
-              props.onPatch({ apiKey: apiKeyDraft.trim() });
-              setApiKeyDraft("");
-            }}
-            disabled={!apiKeyDraft.trim()}
-          >
-            {apiKeyActionLabel}
-          </Button>
-          {ep.hasApiKey ? (
+      {props.expanded ? (
+        <>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
             <Button
-              variant="danger"
+              variant="ghost"
               size="sm"
-              onClick={() => {
-                if (!confirm("Clear the stored API key for this endpoint?")) return;
-                props.onPatch({ apiKey: null });
-                setApiKeyDraft("");
-              }}
+              onClick={() => props.onMove("up")}
+              disabled={props.index === 0}
             >
-              Clear key
+              Up
             </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => props.onMove("down")}
+              disabled={props.index === props.total - 1}
+            >
+              Down
+            </Button>
+            <Button variant="secondary" size="sm" onClick={props.onLoadModels}>
+              Load models
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={props.onTest}
+              disabled={props.testing}
+            >
+              {props.testing ? "Testing…" : "Test"}
+            </Button>
+            <Button variant="danger" size="sm" onClick={props.onDelete}>
+              Delete
+            </Button>
+          </div>
+
+          {props.testResult ? (
+            <div className="mt-3 rounded-lg border border-white/10 bg-black/20 p-3 text-xs text-white/80">
+              {props.testResult}
+            </div>
+          ) : props.testing ? (
+            <div className="mt-3 rounded-lg border border-white/10 bg-black/20 p-3 text-xs text-white/70">
+              Testing connection…
+            </div>
           ) : null}
-          <p className="text-xs text-white/50">Stored encrypted; not displayed after save.</p>
-        </div>
-      </div>
+
+          <div className="mt-4 grid gap-4 sm:grid-cols-2">
+            <label className="grid gap-1 text-sm">
+              <span className="text-white/80">Endpoint label</span>
+              <input
+                className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+                defaultValue={ep.name}
+                onBlur={(e) => props.onPatch({ name: e.target.value })}
+              />
+            </label>
+
+            <label className="grid gap-1 text-sm">
+              <span className="text-white/80">Endpoint type</span>
+              <select
+                className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+                value={ep.providerType}
+                onChange={(e) =>
+                  props.onPatch({ providerType: e.target.value as ProviderType })
+                }
+              >
+                <option value="OPENAI_COMPATIBLE">
+                  {providerLabel("OPENAI_COMPATIBLE")}
+                </option>
+                <option value="OPENAI">{providerLabel("OPENAI")}</option>
+                <option value="ANTHROPIC">{providerLabel("ANTHROPIC")}</option>
+                <option value="OLLAMA">{providerLabel("OLLAMA")}</option>
+              </select>
+            </label>
+
+            <label className="grid gap-1 text-sm">
+              <span className="text-white/80">Base URL</span>
+              <input
+                className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+                defaultValue={ep.baseUrl ?? ""}
+                placeholder="(optional)"
+                onBlur={(e) => props.onPatch({ baseUrl: e.target.value || null })}
+              />
+            </label>
+
+            <label className="grid gap-1 text-sm">
+              <span className="text-white/80">Enabled</span>
+              <select
+                className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+                value={ep.enabled ? "true" : "false"}
+                onChange={(e) =>
+                  props.onPatch({ enabled: e.target.value === "true" })
+                }
+              >
+                <option value="true">Enabled</option>
+                <option value="false">Disabled</option>
+              </select>
+            </label>
+          </div>
+
+          <div className="mt-4 grid gap-2">
+            <label className="grid gap-1 text-sm">
+              <span className="text-white/80">API key</span>
+              <input
+                className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+                type="password"
+                value={apiKeyDraft}
+                onChange={(e) => setApiKeyDraft(e.target.value)}
+                placeholder={
+                  ep.hasApiKey ? "Enter new key to update" : "Enter key to save"
+                }
+              />
+            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  props.onPatch({ apiKey: apiKeyDraft.trim() });
+                  setApiKeyDraft("");
+                }}
+                disabled={!apiKeyDraft.trim()}
+              >
+                {apiKeyActionLabel}
+              </Button>
+              {ep.hasApiKey ? (
+                <Button
+                  variant="danger"
+                  size="sm"
+                  onClick={() => {
+                    if (!confirm("Clear the stored API key for this endpoint?"))
+                      return;
+                    props.onPatch({ apiKey: null });
+                    setApiKeyDraft("");
+                  }}
+                >
+                  Clear key
+                </Button>
+              ) : null}
+              <p className="text-xs text-white/50">
+                Stored encrypted; not displayed after save.
+              </p>
+            </div>
+          </div>
+        </>
+      ) : null}
     </div>
   );
 }
@@ -893,6 +948,8 @@ function AgentCard(props: {
   agent: AgentPublic;
   index: number;
   total: number;
+  expanded: boolean;
+  onToggleExpanded: () => void;
   endpoints: EndpointPublic[];
   modelsByEndpointId: Record<string, ModelInfo[] | undefined>;
   onLoadModels: (endpointId: string) => void;
@@ -902,13 +959,39 @@ function AgentCard(props: {
 }) {
   const a = props.agent;
   const models = props.modelsByEndpointId[a.endpointId];
+  const desc = a.characterDescription?.trim();
 
   return (
     <div className="rounded-xl border border-white/10 bg-white/5 p-5">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h4 className="text-base font-semibold">{a.name}</h4>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h4 className="truncate text-base font-semibold">
+            {a.name}
+            {!props.expanded && desc ? (
+              <span className="ml-2 font-normal text-white/60">— {desc}</span>
+            ) : null}
+          </h4>
+          {props.expanded ? (
+            <p className="mt-1 text-xs text-white/50">
+              Order: {a.sortOrder} · ID: {a.id}
+            </p>
+          ) : null}
+        </div>
+
+        <button
+          type="button"
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-white/60 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
+          aria-label={props.expanded ? "Collapse details" : "Expand details"}
+          aria-expanded={props.expanded}
+          onClick={props.onToggleExpanded}
+        >
+          <span className="text-sm leading-none">{props.expanded ? "▾" : "▸"}</span>
+        </button>
+      </div>
+
+      {props.expanded ? (
+        <>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
             <span className="rounded-full border border-white/10 bg-black/20 px-2 py-0.5 text-xs text-white/70">
               {a.endpoint.name} ({providerLabel(a.endpoint.providerType)})
             </span>
@@ -918,137 +1001,142 @@ function AgentCard(props: {
               </span>
             ) : null}
           </div>
-          <p className="text-xs text-white/50">
-            Order: {a.sortOrder} · ID: {a.id}
-          </p>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => props.onMove("up")}
-            disabled={props.index === 0}
-          >
-            Up
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => props.onMove("down")}
-            disabled={props.index === props.total - 1}
-          >
-            Down
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => props.onLoadModels(a.endpointId)}
-          >
-            Load models
-          </Button>
-          <Button variant="danger" size="sm" onClick={props.onDelete}>
-            Delete
-          </Button>
-        </div>
-      </div>
-
-      <div className="mt-4 grid gap-4 sm:grid-cols-2">
-        <label className="grid gap-1 text-sm">
-          <span className="text-white/80">Agent name</span>
-          <input
-            className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
-            defaultValue={a.name}
-            onBlur={(e) => props.onPatch({ name: e.target.value })}
-          />
-        </label>
-
-        <label className="grid gap-1 text-sm">
-          <span className="text-white/80">Endpoint</span>
-          <select
-            className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
-            value={a.endpointId}
-            onChange={(e) => props.onPatch({ endpointId: e.target.value, selectedModel: null })}
-          >
-            {props.endpoints.map((ep) => (
-              <option key={ep.id} value={ep.id}>
-                {ep.name} ({providerLabel(ep.providerType)})
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label className="grid gap-1 text-sm">
-          <span className="text-white/80">Model</span>
-          {models ? (
-            <select
-              className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
-              value={a.selectedModel ?? ""}
-              onChange={(e) => props.onPatch({ selectedModel: e.target.value || null })}
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => props.onMove("up")}
+              disabled={props.index === 0}
             >
-              <option value="">(none)</option>
-              {models.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label ? `${m.label} (${m.id})` : m.id}
-                </option>
-              ))}
-            </select>
-          ) : (
-            <div className="flex h-10 items-center justify-between gap-3 rounded-md border border-white/10 bg-black/20 px-3 text-sm">
-              <span className={a.selectedModel ? "text-white/80" : "text-white/50"}>
-                {a.selectedModel ?? "(none selected)"}
-              </span>
-              <span className="text-xs text-white/40">Load models to change</span>
-            </div>
-          )}
-        </label>
+              Up
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => props.onMove("down")}
+              disabled={props.index === props.total - 1}
+            >
+              Down
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => props.onLoadModels(a.endpointId)}
+            >
+              Load models
+            </Button>
+            <Button variant="danger" size="sm" onClick={props.onDelete}>
+              Delete
+            </Button>
+          </div>
 
-        <label className="grid gap-1 text-sm">
-          <span className="text-white/80">Enabled</span>
-          <select
-            className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
-            value={a.enabled ? "true" : "false"}
-            onChange={(e) => props.onPatch({ enabled: e.target.value === "true" })}
-          >
-            <option value="true">Enabled</option>
-            <option value="false">Disabled</option>
-          </select>
-        </label>
+          <div className="mt-4 grid gap-4 sm:grid-cols-2">
+            <label className="grid gap-1 text-sm">
+              <span className="text-white/80">Agent name</span>
+              <input
+                className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+                defaultValue={a.name}
+                onBlur={(e) => props.onPatch({ name: e.target.value })}
+              />
+            </label>
 
-        <label className="grid gap-1 text-sm">
-          <span className="text-white/80">Context window (tokens)</span>
-          <input
-            className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
-            defaultValue={a.contextWindowTokens ?? ""}
-            placeholder="(optional)"
-            inputMode="numeric"
-            onBlur={(e) => {
-              const raw = e.target.value.trim();
-              props.onPatch({ contextWindowTokens: raw ? Number(raw) : null });
-            }}
-          />
-        </label>
-      </div>
+            <label className="grid gap-1 text-sm">
+              <span className="text-white/80">Endpoint</span>
+              <select
+                className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+                value={a.endpointId}
+                onChange={(e) =>
+                  props.onPatch({ endpointId: e.target.value, selectedModel: null })
+                }
+              >
+                {props.endpoints.map((ep) => (
+                  <option key={ep.id} value={ep.id}>
+                    {ep.name} ({providerLabel(ep.providerType)})
+                  </option>
+                ))}
+              </select>
+            </label>
 
-      <div className="mt-4 grid gap-4">
-        <label className="grid gap-1 text-sm">
-          <span className="text-white/80">System prompt</span>
-          <textarea
-            className="min-h-24 rounded-md border border-white/10 bg-black/20 px-3 py-2 text-sm outline-none focus:border-white/30"
-            defaultValue={a.systemPrompt}
-            onBlur={(e) => props.onPatch({ systemPrompt: e.target.value })}
-          />
-        </label>
+            <label className="grid gap-1 text-sm">
+              <span className="text-white/80">Model</span>
+              {models ? (
+                <select
+                  className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+                  value={a.selectedModel ?? ""}
+                  onChange={(e) =>
+                    props.onPatch({ selectedModel: e.target.value || null })
+                  }
+                >
+                  <option value="">(none)</option>
+                  {models.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label ? `${m.label} (${m.id})` : m.id}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <div className="flex h-10 items-center justify-between gap-3 rounded-md border border-white/10 bg-black/20 px-3 text-sm">
+                  <span className={a.selectedModel ? "text-white/80" : "text-white/50"}>
+                    {a.selectedModel ?? "(none selected)"}
+                  </span>
+                  <span className="text-xs text-white/40">Load models to change</span>
+                </div>
+              )}
+            </label>
 
-        <label className="grid gap-1 text-sm">
-          <span className="text-white/80">Character description</span>
-          <textarea
-            className="min-h-20 rounded-md border border-white/10 bg-black/20 px-3 py-2 text-sm outline-none focus:border-white/30"
-            defaultValue={a.characterDescription}
-            onBlur={(e) => props.onPatch({ characterDescription: e.target.value })}
-          />
-        </label>
-      </div>
+            <label className="grid gap-1 text-sm">
+              <span className="text-white/80">Enabled</span>
+              <select
+                className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+                value={a.enabled ? "true" : "false"}
+                onChange={(e) =>
+                  props.onPatch({ enabled: e.target.value === "true" })
+                }
+              >
+                <option value="true">Enabled</option>
+                <option value="false">Disabled</option>
+              </select>
+            </label>
+
+            <label className="grid gap-1 text-sm">
+              <span className="text-white/80">Context window (tokens)</span>
+              <input
+                className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+                defaultValue={a.contextWindowTokens ?? ""}
+                placeholder="(optional)"
+                inputMode="numeric"
+                onBlur={(e) => {
+                  const raw = e.target.value.trim();
+                  props.onPatch({ contextWindowTokens: raw ? Number(raw) : null });
+                }}
+              />
+            </label>
+          </div>
+
+          <div className="mt-4 grid gap-4">
+            <label className="grid gap-1 text-sm">
+              <span className="text-white/80">System prompt</span>
+              <textarea
+                className="min-h-24 rounded-md border border-white/10 bg-black/20 px-3 py-2 text-sm outline-none focus:border-white/30"
+                defaultValue={a.systemPrompt}
+                onBlur={(e) => props.onPatch({ systemPrompt: e.target.value })}
+              />
+            </label>
+
+            <label className="grid gap-1 text-sm">
+              <span className="text-white/80">Character description</span>
+              <textarea
+                className="min-h-20 rounded-md border border-white/10 bg-black/20 px-3 py-2 text-sm outline-none focus:border-white/30"
+                defaultValue={a.characterDescription}
+                onBlur={(e) =>
+                  props.onPatch({ characterDescription: e.target.value })
+                }
+              />
+            </label>
+          </div>
+        </>
+      ) : null}
     </div>
   );
 }
