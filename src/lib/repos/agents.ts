@@ -10,6 +10,8 @@ export type AgentPublic = {
   systemPrompt: string;
   selectedModel: string | null;
   contextWindowTokens: number | null;
+  temperature: number | null;
+  maxResponseTokens: number | null;
   enabled: boolean;
   sortOrder: number;
   createdAt: Date;
@@ -30,6 +32,8 @@ export type AgentCreateInput = {
   systemPrompt?: string | null;
   selectedModel?: string | null;
   contextWindowTokens?: number | null;
+  temperature?: number | null;
+  maxResponseTokens?: number | null;
   enabled?: boolean;
   sortOrder?: number;
 };
@@ -45,6 +49,8 @@ function toPublic(agent: Agent & { endpoint: Endpoint }): AgentPublic {
     systemPrompt: agent.systemPrompt,
     selectedModel: agent.selectedModel,
     contextWindowTokens: agent.contextWindowTokens,
+    temperature: (agent as any).temperature ?? null,
+    maxResponseTokens: (agent as any).maxResponseTokens ?? null,
     enabled: agent.enabled,
     sortOrder: agent.sortOrder,
     createdAt: agent.createdAt,
@@ -92,6 +98,8 @@ export async function createAgent(input: AgentCreateInput): Promise<AgentPublic>
       systemPrompt: input.systemPrompt ?? "",
       selectedModel: input.selectedModel ?? null,
       contextWindowTokens: input.contextWindowTokens ?? null,
+      temperature: input.temperature ?? null,
+      maxResponseTokens: input.maxResponseTokens ?? null,
       enabled: input.enabled ?? true,
       sortOrder: input.sortOrder ?? 0,
     },
@@ -117,6 +125,11 @@ export async function updateAgent(
   if (patch.contextWindowTokens !== undefined)
     data.contextWindowTokens =
       patch.contextWindowTokens === null ? null : Number(patch.contextWindowTokens);
+  if (patch.temperature !== undefined)
+    data.temperature = patch.temperature === null ? null : Number(patch.temperature);
+  if (patch.maxResponseTokens !== undefined)
+    data.maxResponseTokens =
+      patch.maxResponseTokens === null ? null : Number(patch.maxResponseTokens);
   if (patch.enabled !== undefined) data.enabled = Boolean(patch.enabled);
   if (patch.sortOrder !== undefined) data.sortOrder = Number(patch.sortOrder);
 

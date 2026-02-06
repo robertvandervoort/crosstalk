@@ -2,7 +2,7 @@ import type { Message as DbMessage } from "@prisma/client";
 
 import { prisma } from "@/lib/db";
 import { activeRuns } from "@/lib/orchestrator/activeRuns";
-import { getUserName } from "@/lib/repos/appSettings";
+import { getAboutMe, getAutopilotSettings, getUserName } from "@/lib/repos/appSettings";
 import { getEndpointForUse } from "@/lib/repos/endpoints";
 import { getConversationParticipants } from "@/lib/repos/conversationParticipants";
 import { createAdapterForEndpoint, withSystemPrompt } from "@/lib/providers";
@@ -15,6 +15,34 @@ type TurnRequestBody = {
   userText?: string;
   autopilot?: boolean;
 };
+
+const STOP_AUTOPILOT_TOOL_INSTRUCTIONS = `
+If autopilot is enabled and you believe the conversation is complete, you may stop autopilot by appending a FINAL line exactly:
+{"crosstalk_tool":"stop_autopilot","message":"<short reason>"}
+That JSON line must be the last line. Do not wrap it in backticks.
+`.trim();
+
+function extractStopAutopilotToolCall(output: string): {
+  cleaned: string;
+  toolCall: null | { message: string };
+} {
+  const trimmedEnd = output.replace(/\s+$/, "");
+  const lines = trimmedEnd.split(/\r?\n/);
+  const lastLine = (lines[lines.length - 1] ?? "").trim();
+  if (!lastLine.startsWith("{") || !lastLine.endsWith("}")) {
+    return { cleaned: output, toolCall: null };
+  }
+
+  try {
+    const obj = JSON.parse(lastLine) as any;
+    if (obj?.crosstalk_tool !== "stop_autopilot") return { cleaned: output, toolCall: null };
+    const message = typeof obj?.message === "string" ? obj.message.trim() : "";
+    const cleaned = lines.slice(0, -1).join("\n").replace(/\s+$/, "");
+    return { cleaned, toolCall: { message } };
+  } catch {
+    return { cleaned: output, toolCall: null };
+  }
+}
 
 function dbMessagesToMultiAgentChatMessages(
   messages: DbMessage[],
@@ -80,17 +108,30 @@ export async function POST(
         // Ensure conversation exists.
         const convo = await prisma.conversation.findUnique({
           where: { id: conversationId },
+          include: {
+            scenario: { select: { id: true, scenarioText: true, enabled: true } },
+          },
         });
         if (!convo) {
           send("error", { message: "Conversation not found" });
           return;
         }
 
+        const scenarioText =
+          convo.scenario && convo.scenario.enabled
+            ? String(convo.scenario.scenarioText || "").trim()
+            : "";
+
         const body = (await request.json().catch(() => ({}))) as TurnRequestBody;
         const userText = (body.userText ?? "").trim();
         const autopilot = Boolean(body.autopilot);
 
         const userName = await getUserName();
+        const aboutMe = await getAboutMe();
+        const aboutMeText = String(aboutMe || "").trim();
+        const aboutMeBlock = aboutMeText ? `About the user:\n${aboutMeText}` : "";
+        const autopilotSettings = await getAutopilotSettings();
+        const stopToolEnabled = autopilot && autopilotSettings.toolEnabled;
 
         const enabledAgents = await prisma.agent.findMany({
           where: { enabled: true, endpoint: { enabled: true } },
@@ -156,6 +197,11 @@ export async function POST(
               content: userText,
             },
           });
+          // Keep conversation list ordering accurate.
+          await prisma.conversation.update({
+            where: { id: conversationId },
+            data: { updatedAt: new Date() },
+          });
           userMessageId = userMsg.id;
           await prisma.run.update({
             where: { id: turnRun.id },
@@ -176,7 +222,11 @@ export async function POST(
         // the full history is always in Postgres.
         const HISTORY_BUFFER_LIMIT = 2000;
 
-        while (true) {
+        let stopAutopilotNotice:
+          | null
+          | { agentId: string; agentName: string; message: string } = null;
+
+        outer: while (true) {
           for (const agent of agentsInOrder as any[]) {
             if (abortController.signal.aborted) {
               send("stopped", {});
@@ -213,7 +263,16 @@ export async function POST(
               agentNameById,
               userName,
             );
-            const withSystem = withSystemPrompt(multiAgent, agent.systemPrompt);
+            const agentPrompt = String(agent.systemPrompt || "").trim();
+            const combinedSystemPrompt = [
+              scenarioText,
+              aboutMeBlock,
+              agentPrompt,
+              stopToolEnabled ? STOP_AUTOPILOT_TOOL_INSTRUCTIONS : "",
+            ]
+              .filter((p) => p && String(p).trim())
+              .join("\n\n");
+            const withSystem = withSystemPrompt(multiAgent, combinedSystemPrompt);
             const trimmed = trimMessagesToContextWindow({
               messages: withSystem,
               contextWindowTokens: agent.contextWindowTokens,
@@ -232,6 +291,12 @@ export async function POST(
               for await (const delta of adapter.streamChat({
                 model: agent.selectedModel,
                 messages: trimmed.messages,
+                temperature:
+                  typeof agent.temperature === "number" ? agent.temperature : undefined,
+                maxTokens:
+                  typeof agent.maxResponseTokens === "number"
+                    ? agent.maxResponseTokens
+                    : undefined,
                 signal: abortController.signal,
               })) {
                 if (abortController.signal.aborted) break;
@@ -264,9 +329,25 @@ export async function POST(
               return;
             }
 
+            let toolCall: null | { message: string } = null;
+            if (stopToolEnabled) {
+              const extracted = extractStopAutopilotToolCall(output);
+              output = extracted.cleaned;
+              toolCall = extracted.toolCall;
+            }
+
             const finalText = output.trim();
             if (!finalText) {
               send("agent_finished", { agentId: agent.id, empty: true });
+              if (toolCall) {
+                stopAutopilotNotice = {
+                  agentId: agent.id,
+                  agentName: String(agent.name || "").trim() || "AI",
+                  message: toolCall.message || "Conversation complete",
+                };
+                send("autopilot_stopped", stopAutopilotNotice);
+                break outer;
+              }
               continue;
             }
 
@@ -279,8 +360,23 @@ export async function POST(
                 content: finalText,
               },
             });
+            // Keep conversation list ordering accurate.
+            await prisma.conversation.update({
+              where: { id: conversationId },
+              data: { updatedAt: new Date() },
+            });
             historyMessages.push(msg);
             send("agent_finished", { agentId: agent.id, messageId: msg.id });
+
+            if (toolCall) {
+              stopAutopilotNotice = {
+                agentId: agent.id,
+                agentName: String(agent.name || "").trim() || "AI",
+                message: toolCall.message || "Conversation complete",
+              };
+              send("autopilot_stopped", stopAutopilotNotice);
+              break outer;
+            }
 
             if (autopilot && historyMessages.length > HISTORY_BUFFER_LIMIT) {
               const recent = await prisma.message.findMany({

@@ -30,6 +30,11 @@ export async function PATCH(
   if (body.contextWindowTokens !== undefined)
     patch.contextWindowTokens =
       body.contextWindowTokens === null ? null : Number(body.contextWindowTokens);
+  if (body.temperature !== undefined)
+    patch.temperature = body.temperature === null ? null : Number(body.temperature);
+  if (body.maxResponseTokens !== undefined)
+    patch.maxResponseTokens =
+      body.maxResponseTokens === null ? null : Number(body.maxResponseTokens);
   if (body.enabled !== undefined) patch.enabled = Boolean(body.enabled);
   if (body.sortOrder !== undefined) patch.sortOrder = Number(body.sortOrder);
 

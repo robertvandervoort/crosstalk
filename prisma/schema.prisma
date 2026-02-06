@@ -57,6 +57,8 @@ model Agent {
   systemPrompt       String    @default("")
   selectedModel      String?
   contextWindowTokens Int?
+  temperature        Float?
+  maxResponseTokens  Int?
   enabled            Boolean   @default(true)
   sortOrder          Int       @default(0)
   createdAt          DateTime  @default(now())
@@ -83,9 +85,40 @@ model Conversation {
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
 
-  messages  Message[]
+  // Fork provenance (new conversation created from an earlier point in another conversation).
+  forkedFromConversationId String?
+  forkedFromMessageId      String?
+
+  scenarioId String?
+
+  messages  Message[] @relation("ConversationMessages")
   runs      Run[]
   participants ConversationParticipant[]
+
+  scenario Scenario? @relation(fields: [scenarioId], references: [id], onDelete: SetNull)
+
+  forkedFromConversation Conversation? @relation("ConversationForkedFromConversation", fields: [forkedFromConversationId], references: [id], onDelete: SetNull)
+  forks                  Conversation[] @relation("ConversationForkedFromConversation")
+
+  forkedFromMessage Message? @relation("ConversationForkedFromMessage", fields: [forkedFromMessageId], references: [id], onDelete: SetNull)
+
+  @@index([forkedFromConversationId])
+  @@index([forkedFromMessageId])
+  @@index([scenarioId])
+}
+
+model Scenario {
+  id           String   @id @default(cuid())
+  scenarioName String
+  scenarioText String   @default("")
+  enabled      Boolean  @default(true)
+  sortOrder    Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  conversations Conversation[]
+
+  @@index([enabled, sortOrder])
 }
 
 model ConversationParticipant {
@@ -114,9 +147,11 @@ model Message {
   tokenEstimate  Int?
   createdAt      DateTime    @default(now())
 
-  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  conversation   Conversation @relation("ConversationMessages", fields: [conversationId], references: [id], onDelete: Cascade)
   endpoint       Endpoint?    @relation(fields: [endpointId], references: [id], onDelete: SetNull)
   agent          Agent?       @relation(fields: [agentId], references: [id], onDelete: SetNull)
+
+  forkedConversations Conversation[] @relation("ConversationForkedFromMessage")
 
   @@index([conversationId, createdAt])
   @@index([endpointId, createdAt])

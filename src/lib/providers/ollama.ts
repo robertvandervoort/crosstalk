@@ -48,6 +48,7 @@ export function createOllamaAdapter(params: {
       model,
       messages,
       temperature,
+      maxTokens,
       signal,
     }: StreamChatParams): AsyncGenerator<string, void, void> {
       const res = await fetch(urlJoin(baseUrl, "/api/chat"), {
@@ -58,7 +59,13 @@ export function createOllamaAdapter(params: {
           stream: true,
           messages,
           options:
-            typeof temperature === "number" ? { temperature } : undefined,
+            typeof temperature === "number" || typeof maxTokens === "number"
+              ? {
+                  ...(typeof temperature === "number" ? { temperature } : {}),
+                  // Ollama uses `num_predict` as max output tokens.
+                  ...(typeof maxTokens === "number" ? { num_predict: maxTokens } : {}),
+                }
+              : undefined,
         }),
         signal,
       });

@@ -1,6 +1,8 @@
 "use client";
 
 import * as React from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 
 import { Button } from "@/components/ui/button";
 import { ParticipantsPanel, type ParticipantLists } from "./participants-panel";
@@ -14,14 +16,114 @@ type DbMessage = {
   createdAt: string;
 };
 
+type ScenarioPublic = {
+  id: string;
+  scenarioName: string;
+  enabled: boolean;
+};
+
+type ConversationPublic = {
+  id: string;
+  scenarioId: string | null;
+};
+
+type AutopilotSettings = {
+  toolEnabled: boolean;
+  notifySound: boolean;
+  notifyModal: boolean;
+  notifyDesktop: boolean;
+};
+
 type RenderMessage = {
   key: string;
   role: "user" | "assistant" | "system";
   agentId: string | null;
+  messageId?: string;
+  createdAt?: string;
   content: string;
   streaming?: boolean;
   error?: boolean;
 };
+
+function MarkdownMessage({ content }: { content: string }) {
+  return (
+    <div className="break-words text-sm leading-6">
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        components={{
+          p: ({ children }) => <p className="my-2">{children}</p>,
+          a: ({ children, href }) => (
+            <a
+              href={href}
+              target="_blank"
+              rel="noreferrer noopener"
+              className="underline underline-offset-4 hover:opacity-90"
+            >
+              {children}
+            </a>
+          ),
+          ul: ({ children }) => <ul className="my-2 list-disc pl-5">{children}</ul>,
+          ol: ({ children }) => <ol className="my-2 list-decimal pl-5">{children}</ol>,
+          li: ({ children }) => <li className="my-1">{children}</li>,
+          blockquote: ({ children }) => (
+            <blockquote className="my-2 border-l-2 border-white/20 pl-3 text-white/80">
+              {children}
+            </blockquote>
+          ),
+          hr: () => <hr className="my-3 border-white/10" />,
+          h1: ({ children }) => <h1 className="my-3 text-lg font-semibold">{children}</h1>,
+          h2: ({ children }) => <h2 className="my-3 text-base font-semibold">{children}</h2>,
+          h3: ({ children }) => <h3 className="my-2 text-sm font-semibold">{children}</h3>,
+          table: ({ children }) => (
+            <div className="my-3 overflow-x-auto">
+              <table className="w-full border-collapse text-sm">{children}</table>
+            </div>
+          ),
+          thead: ({ children }) => (
+            <thead className="border-b border-white/10 bg-white/5">{children}</thead>
+          ),
+          tbody: ({ children }) => <tbody className="divide-y divide-white/10">{children}</tbody>,
+          tr: ({ children }) => <tr className="align-top">{children}</tr>,
+          th: ({ children }) => (
+            <th className="px-3 py-2 text-left font-semibold text-white/80">{children}</th>
+          ),
+          td: ({ children }) => <td className="px-3 py-2 text-white/80">{children}</td>,
+          pre: ({ children }) => (
+            <pre className="my-2 overflow-x-auto rounded-lg border border-white/10 bg-black/30 p-3 text-xs leading-5">
+              {children}
+            </pre>
+          ),
+          code: ({ node: _node, className, children }) => {
+            const text = Array.isArray(children)
+              ? children.join("")
+              : typeof children === "string"
+                ? children
+                : String(children ?? "");
+            const isBlock = Boolean(className) || text.includes("\n");
+            return isBlock ? (
+              <code className={["font-mono", className].filter(Boolean).join(" ")}>
+                {children}
+              </code>
+            ) : (
+              <code
+                className={[
+                  "rounded bg-white/10 px-1 py-0.5 font-mono text-[0.85em]",
+                  className,
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
+              >
+                {children}
+              </code>
+            );
+          },
+        }}
+      >
+        {content}
+      </ReactMarkdown>
+    </div>
+  );
+}
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
@@ -41,6 +143,8 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
 function toRenderMessages(db: DbMessage[]): RenderMessage[] {
   return db.map((m) => ({
     key: m.id,
+    messageId: m.id,
+    createdAt: m.createdAt,
     role: m.role === "USER" ? "user" : m.role === "ASSISTANT" ? "assistant" : "system",
     agentId: m.agentId,
     content: m.content,
@@ -52,11 +156,39 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
   const [userName, setUserName] = React.useState<string>("You");
+  const [autopilotSettings, setAutopilotSettings] =
+    React.useState<AutopilotSettings>({
+      toolEnabled: true,
+      notifySound: true,
+      notifyModal: true,
+      notifyDesktop: false,
+    });
+  const autopilotSettingsRef = React.useRef<AutopilotSettings>(autopilotSettings);
+  React.useEffect(() => {
+    autopilotSettingsRef.current = autopilotSettings;
+  }, [autopilotSettings]);
+
+  const [autopilotNotice, setAutopilotNotice] = React.useState<null | {
+    agentName: string;
+    message: string;
+  }>(null);
+  React.useEffect(() => {
+    if (!autopilotNotice) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setAutopilotNotice(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [autopilotNotice]);
+
+  const [scenarios, setScenarios] = React.useState<ScenarioPublic[]>([]);
+  const [scenarioId, setScenarioId] = React.useState<string | null>(null);
   const [participants, setParticipants] = React.useState<ParticipantLists>({
     active: [],
     available: [],
   });
   const [participantsSaving, setParticipantsSaving] = React.useState(false);
+  const [scenarioSaving, setScenarioSaving] = React.useState(false);
 
   const [input, setInput] = React.useState("");
   const [running, setRunning] = React.useState(false);
@@ -80,14 +212,19 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
     setLoading(true);
     setError(null);
     try {
-      const [msgs, settings, parts] = await Promise.all([
+      const [msgs, settings, parts, convo, scs] = await Promise.all([
         api<{ messages: DbMessage[] }>(`/api/conversations/${conversationId}/messages`),
-        api<{ userName: string }>("/api/settings"),
+        api<{ userName: string; autopilot: AutopilotSettings }>("/api/settings"),
         api<ParticipantLists>(`/api/conversations/${conversationId}/participants`),
+        api<{ conversation: ConversationPublic }>(`/api/conversations/${conversationId}`),
+        api<{ scenarios: ScenarioPublic[] }>("/api/scenarios"),
       ]);
       setMessages(toRenderMessages(msgs.messages));
       setUserName(settings.userName || "You");
+      setAutopilotSettings(settings.autopilot);
       setParticipants(parts);
+      setScenarioId(convo.conversation.scenarioId ?? null);
+      setScenarios(scs.scenarios.filter((s) => s.enabled));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load chat");
     } finally {
@@ -258,6 +395,34 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
             appendDelta(String(data.agentId), String(data.delta ?? ""));
           } else if (event === "agent_finished") {
             finishAgent(String(data.agentId));
+          } else if (event === "autopilot_stopped") {
+            // Disable autopilot immediately so it can't auto-restart.
+            autopilotRef.current = false;
+            setAutopilot(false);
+
+            const agentId = String(data.agentId ?? "");
+            const agentName =
+              String(data.agentName ?? "").trim() ||
+              (agentId ? agentNameById[agentId] : "") ||
+              "AI";
+            const message = String(data.message ?? "Conversation complete");
+
+            const prefs = autopilotSettingsRef.current;
+            if (prefs.notifySound) playDing();
+            if (prefs.notifyDesktop) {
+              try {
+                if ("Notification" in window && Notification.permission === "granted") {
+                  new Notification("Crosstalk: Autopilot stopped", {
+                    body: `${agentName}: ${message}`,
+                  });
+                }
+              } catch {
+                // ignore
+              }
+            }
+            if (prefs.notifyModal) {
+              setAutopilotNotice({ agentName, message });
+            }
           } else if (event === "agent_error") {
             const agentId = String(data.agentId ?? "");
             const message = String(data.message ?? "Provider error");
@@ -337,9 +502,151 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
     }
   }
 
+  async function forkFromMessage(messageId: string) {
+    setError(null);
+    try {
+      const res = await fetch(`/api/conversations/${conversationId}/fork`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messageId }),
+      });
+      if (!res.ok) {
+        const text = await res.text().catch(() => "");
+        throw new Error(text || `Fork failed (${res.status})`);
+      }
+      const json = (await res.json()) as { conversation: { id: string } };
+      window.location.href = `/chat/${json.conversation.id}`;
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Fork failed");
+    }
+  }
+
+  const playDing = React.useCallback(() => {
+    try {
+      const AudioCtx =
+        (window as any).AudioContext || (window as any).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.value = 880;
+      gain.gain.value = 0.06;
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.16);
+      osc.onended = () => {
+        try {
+          ctx.close();
+        } catch {
+          // ignore
+        }
+      };
+    } catch {
+      // ignore
+    }
+  }, []);
+
   return (
     <div className="grid gap-4 lg:grid-cols-[360px_1fr]">
+      {autopilotNotice ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Autopilot stopped"
+        >
+          <button
+            type="button"
+            className="absolute inset-0 bg-black/70"
+            aria-label="Close"
+            onClick={() => setAutopilotNotice(null)}
+          />
+          <div className="relative w-full max-w-lg rounded-xl border border-white/10 bg-neutral-950 p-5 shadow-xl">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="text-base font-semibold">Autopilot stopped</h3>
+                <p className="mt-1 text-sm text-white/70">
+                  Stopped by {autopilotNotice.agentName}
+                </p>
+              </div>
+              <Button
+                variant="secondary"
+                size="sm"
+                type="button"
+                onClick={() => setAutopilotNotice(null)}
+              >
+                Close
+              </Button>
+            </div>
+            <div className="mt-4 rounded-lg border border-white/10 bg-black/20 p-3 text-sm text-white/80">
+              <pre className="whitespace-pre-wrap break-words">
+                {autopilotNotice.message}
+              </pre>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       <aside className="space-y-4">
+        <div className="rounded-xl border border-white/10 bg-white/5 p-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="space-y-1">
+              <div className="text-sm font-semibold">Scenario</div>
+              <div className="text-xs text-white/60">
+                Sets the shared context for all agents.
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-3 grid gap-2">
+            <select
+              className="h-10 w-full rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30 disabled:opacity-60"
+              value={scenarioId ?? ""}
+              disabled={scenarioSaving || running}
+              onChange={async (e) => {
+                const next = e.target.value || null;
+                setScenarioSaving(true);
+                setError(null);
+                setScenarioId(next);
+                try {
+                  await api<{ conversation: ConversationPublic }>(
+                    `/api/conversations/${conversationId}`,
+                    {
+                      method: "PATCH",
+                      body: JSON.stringify({ scenarioId: next }),
+                    },
+                  );
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : "Failed to set scenario");
+                  // reload server state if it failed
+                  try {
+                    const convo = await api<{ conversation: ConversationPublic }>(
+                      `/api/conversations/${conversationId}`,
+                    );
+                    setScenarioId(convo.conversation.scenarioId ?? null);
+                  } catch {
+                    // ignore
+                  }
+                } finally {
+                  setScenarioSaving(false);
+                }
+              }}
+            >
+              <option value="">(none)</option>
+              {scenarios.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.scenarioName}
+                </option>
+              ))}
+            </select>
+            <div className="text-[11px] text-white/50">
+              {scenarioSaving ? "Saving…" : running ? "Applies next turn" : "Applies immediately"}
+            </div>
+          </div>
+        </div>
+
         <ParticipantsPanel
           data={participants}
           saving={participantsSaving}
@@ -473,13 +780,31 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
                           ? agentNameById[m.agentId] ?? "AI"
                           : "System"}
                     </span>
-                    {m.streaming ? (
-                      <span className="text-xs text-white/50">generating…</span>
-                    ) : null}
+                    <span className="flex items-center gap-2">
+                      {m.streaming ? (
+                        <span className="text-xs text-white/50">generating…</span>
+                      ) : null}
+                      {m.messageId && !m.streaming ? (
+                        <button
+                          type="button"
+                          className="rounded-md border border-white/10 bg-black/20 px-2 py-0.5 text-[11px] text-white/70 hover:bg-white/10"
+                          onClick={() => void forkFromMessage(m.messageId!)}
+                          title="Create a new chat copied up to this message"
+                        >
+                          Fork
+                        </button>
+                      ) : null}
+                    </span>
                   </div>
-                  <pre className="whitespace-pre-wrap break-words text-sm leading-6">
-                    {m.content}
-                  </pre>
+                  {m.role === "assistant" && !m.streaming && !m.error ? (
+                    <MarkdownMessage content={m.content} />
+                  ) : m.role === "system" && !m.streaming && !m.error ? (
+                    <MarkdownMessage content={m.content} />
+                  ) : (
+                    <pre className="whitespace-pre-wrap break-words text-sm leading-6">
+                      {m.content}
+                    </pre>
+                  )}
                 </div>
               ))}
               <div ref={bottomRef} />

@@ -47,6 +47,12 @@ export default function RootLayout({
                   Home
                 </Link>
                 <Link
+                  href="/chats"
+                  className="rounded-md px-3 py-1.5 text-white/80 hover:bg-white/10 hover:text-white"
+                >
+                  Chats
+                </Link>
+                <Link
                   href="/settings"
                   className="rounded-md px-3 py-1.5 text-white/80 hover:bg-white/10 hover:text-white"
                 >

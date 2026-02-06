@@ -31,6 +31,9 @@ export type Participant = {
     name: string;
     characterDescription: string;
     selectedModel: string | null;
+    contextWindowTokens: number | null;
+    temperature: number | null;
+    maxResponseTokens: number | null;
     endpoint: {
       id: string;
       name: string;
@@ -303,15 +306,26 @@ function ParticipantRow(props: {
 }) {
   const agent = props.participant.agent;
   const title = agent.name?.trim() || "AI";
+  const desc = agent.characterDescription?.trim();
+  const expanded = Boolean(props.expanded);
+
   const meta = [
-    agent.selectedModel ? `Model: ${agent.selectedModel}` : null,
-    agent.endpoint?.name ? `Endpoint: ${agent.endpoint.name}` : null,
-    agent.endpoint?.providerType ? String(agent.endpoint.providerType) : null,
+    agent.selectedModel ? `Model: ${agent.selectedModel}` : "Model: (none)",
+    agent.endpoint?.name
+      ? `Endpoint: ${agent.endpoint.name} (${String(agent.endpoint.providerType)})`
+      : null,
+    typeof agent.contextWindowTokens === "number"
+      ? `Context: ${agent.contextWindowTokens}`
+      : "Context: (default)",
+    typeof agent.maxResponseTokens === "number"
+      ? `Response limit: ${agent.maxResponseTokens}`
+      : "Response limit: (default)",
+    typeof agent.temperature === "number"
+      ? `Temperature: ${agent.temperature.toFixed(2)}`
+      : "Temperature: (default)",
   ]
     .filter(Boolean)
     .join(" · ");
-  const desc = agent.characterDescription?.trim();
-  const expanded = Boolean(props.expanded);
 
   return (
     <div
@@ -356,6 +370,10 @@ function ParticipantRow(props: {
           </button>
         ) : null}
       </div>
+
+      {!expanded && desc ? (
+        <div className="mt-1 line-clamp-2 text-xs text-white/60">{desc}</div>
+      ) : null}
 
       {expanded ? (
         <div className="mt-2 space-y-2">

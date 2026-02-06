@@ -9,6 +9,9 @@ export type ConversationParticipantView = {
     name: string;
     characterDescription: string;
     selectedModel: string | null;
+    contextWindowTokens: number | null;
+    temperature: number | null;
+    maxResponseTokens: number | null;
     enabled: boolean;
     endpoint: {
       id: string;
@@ -92,6 +95,11 @@ export async function getConversationParticipants(conversationId: string): Promi
       name: normalizeAgentName(p.agent),
       characterDescription: String(p.agent.characterDescription || ""),
       selectedModel: p.agent.selectedModel,
+      contextWindowTokens:
+        typeof p.agent.contextWindowTokens === "number" ? p.agent.contextWindowTokens : null,
+      temperature: typeof p.agent.temperature === "number" ? p.agent.temperature : null,
+      maxResponseTokens:
+        typeof p.agent.maxResponseTokens === "number" ? p.agent.maxResponseTokens : null,
       enabled: Boolean(p.agent.enabled),
       endpoint: {
         id: p.agent.endpoint.id,

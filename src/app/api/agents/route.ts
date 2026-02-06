@@ -26,6 +26,18 @@ export async function POST(request: Request) {
         : body.contextWindowTokens === null
           ? null
           : Number(body.contextWindowTokens),
+    temperature:
+      body.temperature === undefined
+        ? null
+        : body.temperature === null
+          ? null
+          : Number(body.temperature),
+    maxResponseTokens:
+      body.maxResponseTokens === undefined
+        ? null
+        : body.maxResponseTokens === null
+          ? null
+          : Number(body.maxResponseTokens),
     enabled: body.enabled === undefined ? true : Boolean(body.enabled),
     sortOrder: typeof body.sortOrder === "number" ? body.sortOrder : Number(body.sortOrder ?? 0),
   });
