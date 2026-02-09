@@ -34,6 +34,19 @@ type AutopilotSettings = {
   notifyDesktop: boolean;
 };
 
+type SummaryDisplayMode = "modal_only" | "inline_collapsed" | "inline_expanded";
+
+type ConversationSummaryPublic = {
+  id: string;
+  conversationId: string;
+  upToMessageId: string;
+  trigger: "MANUAL" | "AUTO";
+  content: string;
+  createdAt: string;
+  systemEndpointId: string | null;
+  systemModel: string | null;
+};
+
 type RenderMessage = {
   key: string;
   role: "user" | "assistant" | "system";
@@ -45,7 +58,7 @@ type RenderMessage = {
   error?: boolean;
 };
 
-function MarkdownMessage({ content }: { content: string }) {
+const MarkdownMessage = React.memo(function MarkdownMessage({ content }: { content: string }) {
   return (
     <div className="break-words text-sm leading-6">
       <ReactMarkdown
@@ -123,7 +136,7 @@ function MarkdownMessage({ content }: { content: string }) {
       </ReactMarkdown>
     </div>
   );
-}
+});
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
@@ -151,11 +164,182 @@ function toRenderMessages(db: DbMessage[]): RenderMessage[] {
   }));
 }
 
+const MessageBubble = React.memo(function MessageBubble(props: {
+  message: RenderMessage;
+  userName: string;
+  agentNameById: Record<string, string>;
+  actionsDisabled: boolean;
+  onForkMessage: (messageId: string) => void;
+  onRegenerateMessage: (messageId: string) => void;
+}) {
+  const m = props.message;
+  const speakerLabel =
+    m.role === "user"
+      ? props.userName
+      : m.agentId
+        ? props.agentNameById[m.agentId] ?? "AI"
+        : "System";
+
+  return (
+    <div
+      className={
+        m.role === "user"
+          ? "ml-auto max-w-[90%] rounded-xl bg-white text-neutral-950 p-3"
+          : m.error
+            ? "mr-auto max-w-[90%] rounded-xl border border-red-500/30 bg-red-500/10 p-3"
+            : "mr-auto max-w-[90%] rounded-xl border border-white/10 bg-black/20 p-3"
+      }
+    >
+      <div className="mb-1 flex items-center justify-between gap-3 text-xs">
+        <span className={m.role === "user" ? "text-neutral-700" : "text-white/60"}>
+          {speakerLabel}
+        </span>
+        <span className="flex items-center gap-2">
+          {m.streaming ? <span className="text-xs text-white/50">generating…</span> : null}
+
+          {m.role === "assistant" && m.messageId && m.agentId && !m.streaming && !m.error ? (
+            <button
+              type="button"
+              className="rounded-md border border-white/10 bg-black/20 px-2 py-0.5 text-[11px] text-white/70 hover:bg-white/10 disabled:opacity-60"
+              onClick={() => props.onRegenerateMessage(m.messageId!)}
+              disabled={props.actionsDisabled}
+              title="Regenerate this agent response"
+            >
+              Regenerate
+            </button>
+          ) : null}
+
+          {m.messageId && !m.streaming ? (
+            <button
+              type="button"
+              className="rounded-md border border-white/10 bg-black/20 px-2 py-0.5 text-[11px] text-white/70 hover:bg-white/10"
+              onClick={() => props.onForkMessage(m.messageId!)}
+              title="Create a new chat copied up to this message"
+            >
+              Fork
+            </button>
+          ) : null}
+        </span>
+      </div>
+
+      {m.role === "assistant" && !m.streaming && !m.error ? (
+        <MarkdownMessage content={m.content} />
+      ) : m.role === "system" && !m.streaming && !m.error ? (
+        <MarkdownMessage content={m.content} />
+      ) : (
+        <pre className="whitespace-pre-wrap break-words text-sm leading-6">{m.content}</pre>
+      )}
+    </div>
+  );
+});
+
+const ChatTranscript = React.memo(function ChatTranscript(props: {
+  loading: boolean;
+  messages: RenderMessage[];
+  userName: string;
+  agentNameById: Record<string, string>;
+  actionsDisabled: boolean;
+  bottomRef: React.RefObject<HTMLDivElement | null>;
+  onForkMessage: (messageId: string) => void;
+  onRegenerateMessage: (messageId: string) => void;
+  summaries?: ConversationSummaryPublic[];
+  summaryDisplayMode?: SummaryDisplayMode;
+}) {
+  if (props.loading) return <div className="text-sm text-white/60">Loading…</div>;
+  if (props.messages.length === 0)
+    return (
+      <div className="text-sm text-white/60">
+        No messages yet. It’s your turn—type a message or Skip.
+      </div>
+    );
+
+  const showInlineSummaries =
+    props.summaryDisplayMode === "inline_collapsed" || props.summaryDisplayMode === "inline_expanded";
+
+  const summariesByUpToId = React.useMemo(() => {
+    if (!showInlineSummaries) return new Map<string, ConversationSummaryPublic[]>();
+    const map = new Map<string, ConversationSummaryPublic[]>();
+    for (const s of props.summaries ?? []) {
+      const list = map.get(s.upToMessageId) ?? [];
+      list.push(s);
+      map.set(s.upToMessageId, list);
+    }
+    return map;
+  }, [props.summaries, showInlineSummaries]);
+
+  return (
+    <div className="space-y-4">
+      {props.messages.map((m) => {
+        const after = showInlineSummaries && m.messageId ? summariesByUpToId.get(m.messageId) : null;
+        return (
+          <React.Fragment key={m.key}>
+            <MessageBubble
+              message={m}
+              userName={props.userName}
+              agentNameById={props.agentNameById}
+              actionsDisabled={props.actionsDisabled}
+              onForkMessage={props.onForkMessage}
+              onRegenerateMessage={props.onRegenerateMessage}
+            />
+            {after?.length
+              ? after.map((s) => (
+                  <SummaryInlineCard
+                    key={s.id}
+                    summary={s}
+                    defaultExpanded={props.summaryDisplayMode === "inline_expanded"}
+                  />
+                ))
+              : null}
+          </React.Fragment>
+        );
+      })}
+      <div ref={props.bottomRef} />
+    </div>
+  );
+});
+
+const SummaryInlineCard = React.memo(function SummaryInlineCard(props: {
+  summary: ConversationSummaryPublic;
+  defaultExpanded: boolean;
+}) {
+  const [expanded, setExpanded] = React.useState(props.defaultExpanded);
+  React.useEffect(() => {
+    setExpanded(props.defaultExpanded);
+  }, [props.defaultExpanded]);
+
+  return (
+    <div className="mr-auto max-w-[90%] rounded-xl border border-white/10 bg-black/10 p-3">
+      <button
+        type="button"
+        className="flex w-full items-center justify-between gap-3 text-left"
+        onClick={() => setExpanded((v) => !v)}
+      >
+        <span className="text-xs font-medium text-white/80">
+          Summary · {props.summary.trigger} · {new Date(props.summary.createdAt).toLocaleString()}
+        </span>
+        <span className="text-white/60">{expanded ? "▾" : "▸"}</span>
+      </button>
+      {expanded ? (
+        <div className="mt-2">
+          <MarkdownMessage content={props.summary.content} />
+        </div>
+      ) : null}
+    </div>
+  );
+});
+
 export function ChatClient({ conversationId }: { conversationId: string }) {
   const [messages, setMessages] = React.useState<RenderMessage[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
   const [userName, setUserName] = React.useState<string>("You");
+  const [summaryDisplayMode, setSummaryDisplayMode] = React.useState<SummaryDisplayMode>(
+    "modal_only",
+  );
+  const messagesRef = React.useRef<RenderMessage[]>(messages);
+  React.useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
   const [autopilotSettings, setAutopilotSettings] =
     React.useState<AutopilotSettings>({
       toolEnabled: true,
@@ -195,11 +379,22 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
   const [autopilot, setAutopilot] = React.useState(false);
 
   const streamAbortRef = React.useRef<AbortController | null>(null);
+  const summaryAbortRef = React.useRef<AbortController | null>(null);
   // Refs for race-free checks inside timers/async code.
   const runningRef = React.useRef(false);
   const autopilotRef = React.useRef(false);
+  const regenMessageIdRef = React.useRef<string | null>(null);
+  const regenOriginalByMessageIdRef = React.useRef<Record<string, string>>({});
   const inputRef = React.useRef("");
   const bottomRef = React.useRef<HTMLDivElement | null>(null);
+
+  const [summaryOpen, setSummaryOpen] = React.useState(false);
+  const [summaries, setSummaries] = React.useState<ConversationSummaryPublic[]>([]);
+  const [summaryGenerating, setSummaryGenerating] = React.useState(false);
+  const [summaryText, setSummaryText] = React.useState("");
+  const [summaryError, setSummaryError] = React.useState<string | null>(null);
+  const [expandedSummaryIds, setExpandedSummaryIds] = React.useState<Record<string, boolean>>({});
+  const summaryRunIdRef = React.useRef<string>("");
 
   const agentNameById = React.useMemo(() => {
     const map: Record<string, string> = {};
@@ -214,7 +409,11 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
     try {
       const [msgs, settings, parts, convo, scs] = await Promise.all([
         api<{ messages: DbMessage[] }>(`/api/conversations/${conversationId}/messages`),
-        api<{ userName: string; autopilot: AutopilotSettings }>("/api/settings"),
+        api<{
+          userName: string;
+          autopilot: AutopilotSettings;
+          summaryDisplayMode?: SummaryDisplayMode;
+        }>("/api/settings"),
         api<ParticipantLists>(`/api/conversations/${conversationId}/participants`),
         api<{ conversation: ConversationPublic }>(`/api/conversations/${conversationId}`),
         api<{ scenarios: ScenarioPublic[] }>("/api/scenarios"),
@@ -222,9 +421,20 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
       setMessages(toRenderMessages(msgs.messages));
       setUserName(settings.userName || "You");
       setAutopilotSettings(settings.autopilot);
+      setSummaryDisplayMode(settings.summaryDisplayMode ?? "modal_only");
       setParticipants(parts);
       setScenarioId(convo.conversation.scenarioId ?? null);
       setScenarios(scs.scenarios.filter((s) => s.enabled));
+      // Load summaries for inline display mode.
+      if (settings.summaryDisplayMode && settings.summaryDisplayMode !== "modal_only") {
+        try {
+          await refreshSummaries();
+        } catch {
+          // ignore
+        }
+      } else {
+        setSummaries([]);
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load chat");
     } finally {
@@ -235,6 +445,164 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
   React.useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  async function refreshSummaries() {
+    const data = await api<{ summaries: ConversationSummaryPublic[] }>(
+      `/api/conversations/${conversationId}/summaries`,
+    );
+    setSummaries(data.summaries ?? []);
+    // Default: expand newest.
+    const newest = (data.summaries ?? []).slice().reverse().find((s) => s.id);
+    if (newest?.id) {
+      setExpandedSummaryIds((prev) => ({ ...prev, [newest.id]: true }));
+    }
+  }
+
+  function abortActiveSummaryStream() {
+    try {
+      summaryAbortRef.current?.abort();
+    } catch {
+      // ignore
+    }
+    summaryAbortRef.current = null;
+  }
+
+  async function summarizeNow(opts?: { planOnly?: boolean }) {
+    const planOnly = Boolean(opts?.planOnly);
+    setSummaryError(null);
+    setSummaryText("");
+    setSummaryGenerating(true);
+    summaryRunIdRef.current = `summary_${Date.now()}`;
+
+    // #region agent log summary (H3)
+    fetch("http://127.0.0.1:7242/ingest/c53b378c-df22-4c09-a7de-e530092bf135", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        runId: summaryRunIdRef.current,
+        hypothesisId: "H3_concurrent_or_double_start",
+        location: "src/app/chat/[id]/chat-client.tsx:summarizeNow:start",
+        message: "summarize_start",
+        data: {
+          conversationId,
+          planOnly,
+          running: runningRef.current,
+          hadExistingAbortController: Boolean(summaryAbortRef.current),
+        },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+    // #endregion
+
+    // Abort any prior summary stream
+    abortActiveSummaryStream();
+    const ac = new AbortController();
+    summaryAbortRef.current = ac;
+
+    try {
+      const planSuffix = planOnly ? "?planOnly=1" : "";
+      const res = await fetch(`/api/conversations/${conversationId}/summaries${planSuffix}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: ac.signal,
+      });
+      if (!res.ok || !res.body) {
+        const text = await res.text().catch(() => "");
+        throw new Error(text || `Summarize failed (${res.status})`);
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        const frames = buffer.split("\n\n");
+        buffer = frames.pop() ?? "";
+
+        for (const frame of frames) {
+          const lines = frame.split("\n").filter(Boolean);
+          const eventLine = lines.find((l) => l.startsWith("event:"));
+          const dataLine = lines.find((l) => l.startsWith("data:"));
+          const event = eventLine ? eventLine.slice("event:".length).trim() : "message";
+          const dataRaw = dataLine ? dataLine.slice("data:".length).trimStart() : "{}";
+
+          let data: any;
+          try {
+            data = JSON.parse(dataRaw);
+          } catch {
+            data = {};
+          }
+
+          if (event === "summary_delta") {
+            setSummaryText((t) => t + String(data.delta ?? ""));
+          } else if (event === "summary_debug") {
+            // #region agent log summary (H1/H2/H4/H5)
+            fetch("http://127.0.0.1:7242/ingest/c53b378c-df22-4c09-a7de-e530092bf135", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                runId: summaryRunIdRef.current,
+                hypothesisId: "H1_H2_H4_H5_summary_debug_events",
+                location: "src/app/chat/[id]/chat-client.tsx:summarizeNow:sse",
+                message: "summary_debug_event",
+                data: { conversationId, planOnly, event: data?.event, debug: data },
+                timestamp: Date.now(),
+              }),
+            }).catch(() => {});
+            // #endregion
+          } else if (event === "summary_error" || event === "error") {
+            setSummaryError(String(data.message ?? "Summary failed"));
+            // #region agent log summary (H1/H2)
+            fetch("http://127.0.0.1:7242/ingest/c53b378c-df22-4c09-a7de-e530092bf135", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                runId: summaryRunIdRef.current,
+                hypothesisId: "H1_H2_summary_error",
+                location: "src/app/chat/[id]/chat-client.tsx:summarizeNow:sse",
+                message: "summary_error_event",
+                data: { conversationId, planOnly, error: data?.message ?? null, raw: data },
+                timestamp: Date.now(),
+              }),
+            }).catch(() => {});
+            // #endregion
+          } else if (event === "summary_finished") {
+            // Refresh list to include the new summary
+            try {
+              await refreshSummaries();
+            } catch {
+              // ignore
+            }
+
+            // #region agent log summary (H3)
+            fetch("http://127.0.0.1:7242/ingest/c53b378c-df22-4c09-a7de-e530092bf135", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                runId: summaryRunIdRef.current,
+                hypothesisId: "H3_summary_finished",
+                location: "src/app/chat/[id]/chat-client.tsx:summarizeNow:sse",
+                message: "summary_finished_event",
+                data: { conversationId, planOnly, raw: data },
+                timestamp: Date.now(),
+              }),
+            }).catch(() => {});
+            // #endregion
+          }
+        }
+      }
+    } catch (e) {
+      if ((e as any)?.name === "AbortError") return;
+      setSummaryError(e instanceof Error ? e.message : "Summary failed");
+    } finally {
+      abortActiveSummaryStream();
+      setSummaryGenerating(false);
+    }
+  }
 
   React.useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -489,6 +857,20 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
     // Discard any partial streaming message per requirements.
     setMessages((prev) => {
       const next = prev.slice();
+      const regenId = regenMessageIdRef.current;
+      if (regenId) {
+        const original = regenOriginalByMessageIdRef.current[regenId] ?? "";
+        for (let i = next.length - 1; i >= 0; i--) {
+          if (next[i]?.messageId === regenId) {
+            next[i] = { ...next[i], content: original, streaming: false };
+            break;
+          }
+        }
+        delete regenOriginalByMessageIdRef.current[regenId];
+        regenMessageIdRef.current = null;
+        return next;
+      }
+
       const last = next[next.length - 1];
       if (last?.streaming) next.pop();
       return next;
@@ -502,24 +884,163 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
     }
   }
 
-  async function forkFromMessage(messageId: string) {
+  const forkFromMessage = React.useCallback(
+    async (messageId: string) => {
+      setError(null);
+      try {
+        const res = await fetch(`/api/conversations/${conversationId}/fork`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ messageId }),
+        });
+        if (!res.ok) {
+          const text = await res.text().catch(() => "");
+          throw new Error(text || `Fork failed (${res.status})`);
+        }
+        const json = (await res.json()) as { conversation: { id: string } };
+        window.location.href = `/chat/${json.conversation.id}`;
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Fork failed");
+      }
+    },
+    [conversationId],
+  );
+
+  const regenerateMessage = React.useCallback(async (messageId: string) => {
+    if (runningRef.current) return;
+    runningRef.current = true;
     setError(null);
+    setRunning(true);
+    // Regeneration is a manual action; pause autopilot to avoid racing auto-turns.
+    autopilotRef.current = false;
+    setAutopilot(false);
+    // Clear old transient per-message errors when starting regeneration.
+    setMessages((prev) => prev.filter((m) => !m.error));
+
+    // Mark the target message as streaming and clear content, but keep the original so we can
+    // restore it if the user stops or the provider errors.
+    const original = messagesRef.current.find((m) => m.messageId === messageId)?.content ?? "";
+    regenMessageIdRef.current = messageId;
+    regenOriginalByMessageIdRef.current[messageId] = original;
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.messageId === messageId ? { ...m, content: "", streaming: true } : m,
+      ),
+    );
+
+    const ac = new AbortController();
+    streamAbortRef.current = ac;
+
+    const restoreOriginal = () => {
+      const regenId = regenMessageIdRef.current;
+      if (!regenId) return;
+      const orig = regenOriginalByMessageIdRef.current[regenId] ?? "";
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.messageId === regenId ? { ...m, content: orig, streaming: false } : m,
+        ),
+      );
+      delete regenOriginalByMessageIdRef.current[regenId];
+      regenMessageIdRef.current = null;
+    };
+
     try {
-      const res = await fetch(`/api/conversations/${conversationId}/fork`, {
+      const res = await fetch(`/api/conversations/${conversationId}/messages`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messageId }),
+        body: JSON.stringify({ action: "regenerate", messageId }),
+        signal: ac.signal,
       });
-      if (!res.ok) {
+      if (!res.ok || !res.body) {
         const text = await res.text().catch(() => "");
-        throw new Error(text || `Fork failed (${res.status})`);
+        throw new Error(text || `Regenerate failed (${res.status})`);
       }
-      const json = (await res.json()) as { conversation: { id: string } };
-      window.location.href = `/chat/${json.conversation.id}`;
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      const appendDelta = (delta: string) => {
+        if (regenMessageIdRef.current !== messageId) return;
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.messageId === messageId
+              ? { ...m, content: m.content + delta, streaming: true }
+              : m,
+          ),
+        );
+      };
+
+      const finish = () => {
+        if (regenMessageIdRef.current !== messageId) return;
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.messageId === messageId ? { ...m, streaming: false } : m,
+          ),
+        );
+        delete regenOriginalByMessageIdRef.current[messageId];
+        if (regenMessageIdRef.current === messageId) regenMessageIdRef.current = null;
+      };
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        const frames = buffer.split("\n\n");
+        buffer = frames.pop() ?? "";
+
+        for (const frame of frames) {
+          const lines = frame.split("\n").filter(Boolean);
+          const eventLine = lines.find((l) => l.startsWith("event:"));
+          const dataLine = lines.find((l) => l.startsWith("data:"));
+          const event = eventLine ? eventLine.slice("event:".length).trim() : "message";
+          const dataRaw = dataLine ? dataLine.slice("data:".length).trimStart() : "{}";
+
+          let data: any;
+          try {
+            data = JSON.parse(dataRaw);
+          } catch {
+            data = {};
+          }
+
+          if (event === "message_regen_delta") {
+            appendDelta(String(data.delta ?? ""));
+          } else if (event === "message_regen_finished") {
+            finish();
+          } else if (event === "message_regen_error") {
+            restoreOriginal();
+            setError(String(data.message ?? "Regenerate failed"));
+          } else if (event === "stopped") {
+            restoreOriginal();
+          } else if (event === "error") {
+            restoreOriginal();
+            setError(String(data.message ?? "Error"));
+          }
+        }
+      }
+
+      // Sync from DB at the end to ensure persisted history matches client view.
+      const latest = await api<{ messages: DbMessage[] }>(
+        `/api/conversations/${conversationId}/messages`,
+      );
+      setMessages((prev) => {
+        const transientErrors = prev.filter((m) => m.error);
+        return [...toRenderMessages(latest.messages), ...transientErrors];
+      });
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Fork failed");
+      // `stop()` aborts the client-side stream to return control immediately; don't show this as an error.
+      if ((e as any)?.name === "AbortError") return;
+      restoreOriginal();
+      setError(e instanceof Error ? e.message : "Regenerate failed");
+    } finally {
+      streamAbortRef.current = null;
+      runningRef.current = false;
+      setRunning(false);
+      if (regenMessageIdRef.current === messageId) regenMessageIdRef.current = null;
+      delete regenOriginalByMessageIdRef.current[messageId];
     }
-  }
+  }, [conversationId]);
 
   const playDing = React.useCallback(() => {
     try {
@@ -584,6 +1105,134 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
               <pre className="whitespace-pre-wrap break-words">
                 {autopilotNotice.message}
               </pre>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {summaryOpen ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Conversation summary"
+        >
+          <button
+            type="button"
+            className="absolute inset-0 bg-black/70"
+            aria-label="Close"
+            onClick={() => {
+              setSummaryOpen(false);
+              setSummaryError(null);
+              abortActiveSummaryStream();
+            }}
+          />
+          <div className="relative flex w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-white/10 bg-neutral-950 shadow-xl max-h-[calc(100vh_-_2rem)]">
+            <div className="p-5">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h3 className="text-base font-semibold">Summary</h3>
+                  <p className="mt-1 text-sm text-white/70">
+                    Summarizes the saved chat history (excluding system messages).
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    type="button"
+                    onClick={() => void summarizeNow({ planOnly: true })}
+                    disabled={summaryGenerating}
+                  >
+                    Plan only
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    type="button"
+                    onClick={() => void summarizeNow()}
+                    disabled={summaryGenerating}
+                  >
+                    {summaryGenerating ? "Summarizing…" : "Summarize now"}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    type="button"
+                    onClick={() => {
+                      setSummaryOpen(false);
+                      setSummaryError(null);
+                      abortActiveSummaryStream();
+                    }}
+                  >
+                    Close
+                  </Button>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto px-5 pb-5">
+              {summaryError ? (
+                <div className="mt-1 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200">
+                  {summaryError}
+                </div>
+              ) : null}
+
+              {summaryText ? (
+                <div className="mt-4 rounded-lg border border-white/10 bg-black/20 p-3">
+                  <div className="mb-2 flex items-center justify-between">
+                    <div className="text-xs text-white/60">
+                      Latest generated summary {summaryGenerating ? "(streaming)" : ""}
+                    </div>
+                  </div>
+                  <MarkdownMessage content={summaryText} />
+                </div>
+              ) : null}
+
+              <div className="mt-5 border-t border-white/10 pt-4">
+                <div className="text-sm font-semibold">Past summaries</div>
+                <div className="mt-3 grid gap-2">
+                  {summaries.length === 0 ? (
+                    <div className="text-sm text-white/60">No summaries yet.</div>
+                  ) : (
+                    summaries.map((s) => {
+                      const expanded = Boolean(expandedSummaryIds[s.id]);
+                      return (
+                        <div
+                          key={s.id}
+                          className="rounded-lg border border-white/10 bg-black/20"
+                        >
+                          <button
+                            type="button"
+                            className="flex w-full items-center justify-between gap-3 p-3 text-left"
+                            onClick={() =>
+                              setExpandedSummaryIds((prev) => ({
+                                ...prev,
+                                [s.id]: !Boolean(prev[s.id]),
+                              }))
+                            }
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs text-white/80">
+                                {new Date(s.createdAt).toLocaleString()} · {s.trigger}
+                              </div>
+                              <div className="truncate text-[11px] text-white/50">
+                                Up to message: {s.upToMessageId}
+                              </div>
+                            </div>
+                            <div className="text-white/60">{expanded ? "▾" : "▸"}</div>
+                          </button>
+                          {expanded ? (
+                            <div className="border-t border-white/10 p-3">
+                              <MarkdownMessage content={s.content} />
+                            </div>
+                          ) : null}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -707,6 +1356,19 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
             Autopilot
           </label>
           <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              setSummaryOpen(true);
+              setSummaryError(null);
+              setSummaryText("");
+              void refreshSummaries();
+            }}
+            disabled={loading}
+          >
+            Summarize
+          </Button>
+          <Button
             variant="danger"
             size="sm"
             onClick={() => void stop()}
@@ -753,63 +1415,18 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
 
       <div className="rounded-xl border border-white/10 bg-white/5">
         <div className="max-h-[60vh] overflow-y-auto p-4">
-          {loading ? (
-            <div className="text-sm text-white/60">Loading…</div>
-          ) : messages.length === 0 ? (
-            <div className="text-sm text-white/60">
-              No messages yet. It’s your turn—type a message or Skip.
-            </div>
-          ) : (
-            <div className="space-y-4">
-              {messages.map((m) => (
-                <div
-                  key={m.key}
-                  className={
-                    m.role === "user"
-                      ? "ml-auto max-w-[90%] rounded-xl bg-white text-neutral-950 p-3"
-                      : m.error
-                        ? "mr-auto max-w-[90%] rounded-xl border border-red-500/30 bg-red-500/10 p-3"
-                        : "mr-auto max-w-[90%] rounded-xl border border-white/10 bg-black/20 p-3"
-                  }
-                >
-                  <div className="mb-1 flex items-center justify-between gap-3 text-xs">
-                    <span className={m.role === "user" ? "text-neutral-700" : "text-white/60"}>
-                      {m.role === "user"
-                        ? userName
-                        : m.agentId
-                          ? agentNameById[m.agentId] ?? "AI"
-                          : "System"}
-                    </span>
-                    <span className="flex items-center gap-2">
-                      {m.streaming ? (
-                        <span className="text-xs text-white/50">generating…</span>
-                      ) : null}
-                      {m.messageId && !m.streaming ? (
-                        <button
-                          type="button"
-                          className="rounded-md border border-white/10 bg-black/20 px-2 py-0.5 text-[11px] text-white/70 hover:bg-white/10"
-                          onClick={() => void forkFromMessage(m.messageId!)}
-                          title="Create a new chat copied up to this message"
-                        >
-                          Fork
-                        </button>
-                      ) : null}
-                    </span>
-                  </div>
-                  {m.role === "assistant" && !m.streaming && !m.error ? (
-                    <MarkdownMessage content={m.content} />
-                  ) : m.role === "system" && !m.streaming && !m.error ? (
-                    <MarkdownMessage content={m.content} />
-                  ) : (
-                    <pre className="whitespace-pre-wrap break-words text-sm leading-6">
-                      {m.content}
-                    </pre>
-                  )}
-                </div>
-              ))}
-              <div ref={bottomRef} />
-            </div>
-          )}
+          <ChatTranscript
+            loading={loading}
+            messages={messages}
+            userName={userName}
+            agentNameById={agentNameById}
+            actionsDisabled={running}
+            bottomRef={bottomRef}
+            onForkMessage={forkFromMessage}
+            onRegenerateMessage={regenerateMessage}
+            summaries={summaries}
+            summaryDisplayMode={summaryDisplayMode}
+          />
         </div>
 
         <div className="border-t border-white/10 p-4">

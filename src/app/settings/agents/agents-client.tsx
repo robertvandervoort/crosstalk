@@ -20,6 +20,7 @@ export function AgentsClient() {
 
   const [endpoints, setEndpoints] = React.useState<EndpointPublic[]>([]);
   const [agents, setAgents] = React.useState<AgentPublic[]>([]);
+  const [systemEndpointId, setSystemEndpointId] = React.useState<string | null>(null);
 
   const [expandedAgentsById, setExpandedAgentsById] = React.useState<Record<string, boolean>>({});
 
@@ -68,11 +69,14 @@ export function AgentsClient() {
     setLoading(true);
     setError(null);
     try {
-      const [eps, ags] = await Promise.all([
+      const [eps, ags, settings] = await Promise.all([
         api<{ endpoints: EndpointPublic[] }>("/api/endpoints"),
         api<{ agents: AgentPublic[] }>("/api/agents"),
+        api<{ systemEndpoint?: { endpointId: string | null } }>("/api/settings"),
       ]);
-      setEndpoints(eps.endpoints);
+      const sysId = settings.systemEndpoint?.endpointId ?? null;
+      setSystemEndpointId(sysId);
+      setEndpoints(sysId ? eps.endpoints.filter((e) => e.id !== sysId) : eps.endpoints);
       setAgents(ags.agents);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load agents");
@@ -162,7 +166,9 @@ export function AgentsClient() {
 
         {!endpoints.length ? (
           <p className="mt-2 text-xs text-white/50">
-            Add an endpoint first, then create agents that reuse it.
+            {systemEndpointId
+              ? "No agent endpoints yet. Add one in Settings → Endpoints (below the System Endpoint), then create agents that reuse it."
+              : "Add an endpoint first, then create agents that reuse it."}
           </p>
         ) : null}
 

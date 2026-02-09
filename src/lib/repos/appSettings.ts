@@ -2,6 +2,12 @@ import { prisma } from "@/lib/db";
 
 const USER_NAME_KEY = "userName";
 const ABOUT_ME_KEY = "aboutMe";
+const RESPONSE_GUIDELINES_KEY = "responseGuidelines";
+
+const SYSTEM_ENDPOINT_ID_KEY = "systemEndpointId";
+const SYSTEM_ENDPOINT_MODEL_KEY = "systemEndpointModel";
+
+const SUMMARY_DISPLAY_MODE_KEY = "summaryDisplayMode";
 
 const AUTOPILOT_TOOL_ENABLED_KEY = "autopilotToolEnabled";
 const AUTOPILOT_NOTIFY_SOUND_KEY = "autopilotNotifySound";
@@ -14,6 +20,13 @@ export type AutopilotSettings = {
   notifyModal: boolean;
   notifyDesktop: boolean;
 };
+
+export type SystemEndpointSettings = {
+  endpointId: string | null;
+  selectedModel: string | null;
+};
+
+export type SummaryDisplayMode = "modal_only" | "inline_collapsed" | "inline_expanded";
 
 function parseBool(value: string | null | undefined, defaultValue: boolean): boolean {
   if (value === null || value === undefined) return defaultValue;
@@ -61,6 +74,94 @@ export async function setAboutMe(aboutMe: string): Promise<string> {
   });
 
   return value;
+}
+
+export async function getResponseGuidelines(): Promise<string> {
+  const setting = await prisma.appSetting.findUnique({
+    where: { key: RESPONSE_GUIDELINES_KEY },
+  });
+  return setting?.value ?? "";
+}
+
+export async function setResponseGuidelines(responseGuidelines: string): Promise<string> {
+  const value = String(responseGuidelines ?? "");
+
+  await prisma.appSetting.upsert({
+    where: { key: RESPONSE_GUIDELINES_KEY },
+    create: { key: RESPONSE_GUIDELINES_KEY, value },
+    update: { value },
+  });
+
+  return value;
+}
+
+export async function getSystemEndpointSettings(): Promise<SystemEndpointSettings> {
+  const settings = await prisma.appSetting.findMany({
+    where: {
+      key: {
+        in: [SYSTEM_ENDPOINT_ID_KEY, SYSTEM_ENDPOINT_MODEL_KEY],
+      },
+    },
+  });
+  const byKey = Object.fromEntries(settings.map((s) => [s.key, s.value])) as Record<
+    string,
+    string
+  >;
+
+  const endpointId = String(byKey[SYSTEM_ENDPOINT_ID_KEY] ?? "").trim();
+  const selectedModel = String(byKey[SYSTEM_ENDPOINT_MODEL_KEY] ?? "").trim();
+
+  return {
+    endpointId: endpointId || null,
+    selectedModel: selectedModel || null,
+  };
+}
+
+export async function patchSystemEndpointSettings(
+  patch: Partial<SystemEndpointSettings>,
+): Promise<SystemEndpointSettings> {
+  const writes: Array<{ key: string; value: string }> = [];
+
+  if (patch.endpointId !== undefined)
+    writes.push({ key: SYSTEM_ENDPOINT_ID_KEY, value: String(patch.endpointId ?? "").trim() });
+  if (patch.selectedModel !== undefined)
+    writes.push({
+      key: SYSTEM_ENDPOINT_MODEL_KEY,
+      value: String(patch.selectedModel ?? "").trim(),
+    });
+
+  if (writes.length) {
+    await prisma.$transaction(
+      writes.map((w) =>
+        prisma.appSetting.upsert({
+          where: { key: w.key },
+          create: { key: w.key, value: w.value },
+          update: { value: w.value },
+        }),
+      ),
+    );
+  }
+
+  return await getSystemEndpointSettings();
+}
+
+export async function getSummaryDisplayMode(): Promise<SummaryDisplayMode> {
+  const setting = await prisma.appSetting.findUnique({
+    where: { key: SUMMARY_DISPLAY_MODE_KEY },
+  });
+  const raw = String(setting?.value ?? "").trim();
+  if (raw === "inline_collapsed" || raw === "inline_expanded" || raw === "modal_only") return raw;
+  return "modal_only";
+}
+
+export async function setSummaryDisplayMode(mode: SummaryDisplayMode): Promise<SummaryDisplayMode> {
+  const value = String(mode || "modal_only");
+  await prisma.appSetting.upsert({
+    where: { key: SUMMARY_DISPLAY_MODE_KEY },
+    create: { key: SUMMARY_DISPLAY_MODE_KEY, value },
+    update: { value },
+  });
+  return await getSummaryDisplayMode();
 }
 
 export async function getAutopilotSettings(): Promise<AutopilotSettings> {

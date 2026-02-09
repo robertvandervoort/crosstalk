@@ -2,11 +2,21 @@ import type { Message as DbMessage } from "@prisma/client";
 
 import { prisma } from "@/lib/db";
 import { activeRuns } from "@/lib/orchestrator/activeRuns";
-import { getAboutMe, getAutopilotSettings, getUserName } from "@/lib/repos/appSettings";
+import { buildProviderMessagesForAgentTurn } from "@/lib/orchestrator/prompting";
+import { generateConversationSummary, selectAutoSummaryCutoffMessageId } from "@/lib/orchestrator/summarization";
+import {
+  getAboutMe,
+  getAutopilotSettings,
+  getResponseGuidelines,
+  getUserName,
+} from "@/lib/repos/appSettings";
+import {
+  createConversationSummaryIfMissing,
+  getLatestConversationSummary,
+} from "@/lib/repos/conversationSummaries";
 import { getEndpointForUse } from "@/lib/repos/endpoints";
 import { getConversationParticipants } from "@/lib/repos/conversationParticipants";
-import { createAdapterForEndpoint, withSystemPrompt } from "@/lib/providers";
-import type { ChatMessage } from "@/lib/providers/types";
+import { createAdapterForEndpoint } from "@/lib/providers";
 import { trimMessagesToContextWindow } from "@/lib/llm/context";
 
 export const runtime = "nodejs";
@@ -42,26 +52,6 @@ function extractStopAutopilotToolCall(output: string): {
   } catch {
     return { cleaned: output, toolCall: null };
   }
-}
-
-function dbMessagesToMultiAgentChatMessages(
-  messages: DbMessage[],
-  agentNameById: Record<string, string>,
-  userName: string,
-): ChatMessage[] {
-  return messages.map((m) => {
-    if (m.role === "USER")
-      return { role: "user", content: `${userName}: ${m.content}` };
-    if (m.role === "SYSTEM") return { role: "system", content: m.content };
-
-    // Multi-agent chats: many servers/models behave poorly when the last message
-    // is an `assistant` role. Convert prior assistant utterances into `user`
-    // messages with speaker attribution so each agent can respond naturally.
-    const speakerId = (m as any).agentId ?? m.endpointId;
-    const speaker = speakerId ? agentNameById[String(speakerId)] : undefined;
-    const prefix = speaker ? `${speaker}: ` : "AI: ";
-    return { role: "user", content: `${prefix}${m.content}` };
-  });
 }
 
 function sseEncode(event: string, data: unknown): Uint8Array {
@@ -130,6 +120,11 @@ export async function POST(
         const aboutMe = await getAboutMe();
         const aboutMeText = String(aboutMe || "").trim();
         const aboutMeBlock = aboutMeText ? `About the user:\n${aboutMeText}` : "";
+        const responseGuidelines = await getResponseGuidelines();
+        const responseGuidelinesText = String(responseGuidelines || "").trim();
+        const responseGuidelinesBlock = responseGuidelinesText
+          ? `Response guidelines:\n${responseGuidelinesText}`
+          : "";
         const autopilotSettings = await getAutopilotSettings();
         const stopToolEnabled = autopilot && autopilotSettings.toolEnabled;
 
@@ -218,13 +213,47 @@ export async function POST(
         });
         let historyMessages: DbMessage[] = history.slice();
 
+        let latestSummary = await getLatestConversationSummary(conversationId);
+
         // In autopilot mode the run can be effectively infinite. Bound in-memory history;
         // the full history is always in Postgres.
         const HISTORY_BUFFER_LIMIT = 2000;
+        const AUTO_SUMMARY_KEEP_LAST_MESSAGES = 120;
+        const AUTO_SUMMARY_TRIGGER_NEW_MESSAGES = 240;
 
         let stopAutopilotNotice:
           | null
           | { agentId: string; agentName: string; message: string } = null;
+
+        async function maybeAutoSummarize() {
+          const cutoffId = selectAutoSummaryCutoffMessageId({
+            messages: historyMessages as any,
+            latestSummaryUpToMessageId: latestSummary?.upToMessageId ?? null,
+            keepLastMessages: AUTO_SUMMARY_KEEP_LAST_MESSAGES,
+            triggerNewMessages: AUTO_SUMMARY_TRIGGER_NEW_MESSAGES,
+          });
+          if (!cutoffId) return;
+
+          try {
+            const gen = await generateConversationSummary({
+              conversationId,
+              upToMessageId: cutoffId,
+              trigger: "AUTO",
+              signal: abortController.signal,
+            });
+            const saved = await createConversationSummaryIfMissing({
+              conversationId,
+              upToMessageId: cutoffId,
+              trigger: "AUTO" as any,
+              content: gen.content.trim(),
+              systemEndpointId: gen.systemEndpointId,
+              systemModel: gen.systemModel,
+            });
+            latestSummary = saved;
+          } catch {
+            // Auto summaries are best-effort; never fail the run.
+          }
+        }
 
         outer: while (true) {
           for (const agent of agentsInOrder as any[]) {
@@ -245,6 +274,9 @@ export async function POST(
               continue;
             }
 
+            // Best-effort: keep long-term memory up to date before prompts grow too large.
+            await maybeAutoSummarize();
+
             let adapter:
               | ReturnType<typeof createAdapterForEndpoint>
               | null = null;
@@ -258,29 +290,39 @@ export async function POST(
               continue;
             }
 
-            const multiAgent = dbMessagesToMultiAgentChatMessages(
-              historyMessages,
+            const agentName = String(agent.name || "").trim() || "AI";
+            const agentPrompt = String(agent.systemPrompt || "").trim();
+            const memorySummaryBlock = latestSummary?.content?.trim()
+              ? `Conversation summary so far:\n${latestSummary.content.trim()}`
+              : "";
+
+            // If we have a summary cutoff within our current in-memory buffer, drop messages up to it.
+            let slicedHistory = historyMessages;
+            if (latestSummary?.upToMessageId) {
+              const idx = historyMessages.findIndex((m) => m.id === latestSummary!.upToMessageId);
+              if (idx >= 0) slicedHistory = historyMessages.slice(idx + 1);
+            }
+            const built = buildProviderMessagesForAgentTurn({
+              historyMessages: slicedHistory,
               agentNameById,
               userName,
-            );
-            const agentPrompt = String(agent.systemPrompt || "").trim();
-            const combinedSystemPrompt = [
+              agentName,
               scenarioText,
               aboutMeBlock,
+              memorySummaryBlock,
               agentPrompt,
-              stopToolEnabled ? STOP_AUTOPILOT_TOOL_INSTRUCTIONS : "",
-            ]
-              .filter((p) => p && String(p).trim())
-              .join("\n\n");
-            const withSystem = withSystemPrompt(multiAgent, combinedSystemPrompt);
+              responseGuidelinesBlock,
+              stopToolEnabled,
+              stopToolInstructions: STOP_AUTOPILOT_TOOL_INSTRUCTIONS,
+            });
             const trimmed = trimMessagesToContextWindow({
-              messages: withSystem,
+              messages: built.messages,
               contextWindowTokens: agent.contextWindowTokens,
             });
 
             send("agent_started", {
               agentId: agent.id,
-              agentName: String(agent.name || "").trim() || "AI",
+              agentName,
               model: agent.selectedModel,
               estimatedInputTokens: trimmed.estimatedInputTokens,
               trimmed: trimmed.wasTrimmed,

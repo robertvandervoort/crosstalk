@@ -28,6 +28,11 @@ enum RunStatus {
   ERROR
 }
 
+enum ConversationSummaryTrigger {
+  MANUAL
+  AUTO
+}
+
 model Endpoint {
   id                 String               @id @default(cuid())
   name               String
@@ -94,6 +99,7 @@ model Conversation {
   messages  Message[] @relation("ConversationMessages")
   runs      Run[]
   participants ConversationParticipant[]
+  summaries ConversationSummary[]
 
   scenario Scenario? @relation(fields: [scenarioId], references: [id], onDelete: SetNull)
 
@@ -150,12 +156,33 @@ model Message {
   conversation   Conversation @relation("ConversationMessages", fields: [conversationId], references: [id], onDelete: Cascade)
   endpoint       Endpoint?    @relation(fields: [endpointId], references: [id], onDelete: SetNull)
   agent          Agent?       @relation(fields: [agentId], references: [id], onDelete: SetNull)
+  summariesUpTo  ConversationSummary[] @relation("ConversationSummaryUpToMessage")
 
   forkedConversations Conversation[] @relation("ConversationForkedFromMessage")
 
   @@index([conversationId, createdAt])
   @@index([endpointId, createdAt])
   @@index([agentId, createdAt])
+}
+
+model ConversationSummary {
+  id             String                    @id @default(cuid())
+  conversationId String
+  upToMessageId  String
+  trigger        ConversationSummaryTrigger
+  content        String
+  createdAt      DateTime                  @default(now())
+
+  // Debug / provenance fields (helpful if System Endpoint changes later)
+  systemEndpointId String?
+  systemModel      String?
+
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  upToMessage    Message      @relation("ConversationSummaryUpToMessage", fields: [upToMessageId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, upToMessageId])
+  @@index([conversationId, createdAt])
+  @@index([upToMessageId])
 }
 
 model Run {

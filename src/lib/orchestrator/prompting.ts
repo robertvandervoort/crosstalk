@@ -1,0 +1,134 @@
+import { withSystemPrompt } from "@/lib/providers";
+import type { ChatMessage } from "@/lib/providers/types";
+
+export type DbMessageLike = {
+  role: "USER" | "ASSISTANT" | "SYSTEM";
+  content: string;
+  agentId?: string | null;
+  endpointId?: string | null;
+};
+
+export function sliceHistoryBeforeMessageId<T extends { id: string }>(params: {
+  messages: T[];
+  messageId: string;
+}): { historyMessages: T[]; targetMessage: T | null; index: number } {
+  const { messages, messageId } = params;
+  const idx = messages.findIndex((m) => m.id === messageId);
+  if (idx < 0) return { historyMessages: [], targetMessage: null, index: -1 };
+  return { historyMessages: messages.slice(0, idx), targetMessage: messages[idx]!, index: idx };
+}
+
+export function dbMessagesToMultiAgentChatMessages(params: {
+  messages: DbMessageLike[];
+  agentNameById: Record<string, string>;
+  userName: string;
+}): ChatMessage[] {
+  const { messages, agentNameById, userName } = params;
+
+  return messages.map((m) => {
+    if (m.role === "USER") return { role: "user", content: `${userName}: ${m.content}` };
+    if (m.role === "SYSTEM") return { role: "system", content: m.content };
+
+    // Multi-agent chats: preserve assistant/user roles for better semantics, but
+    // include speaker attribution in the content because most providers don't
+    // support true multi-speaker metadata.
+    const speakerId = m.agentId ?? m.endpointId;
+    const speaker = speakerId ? agentNameById[String(speakerId)] : undefined;
+    const prefix = speaker ? `${speaker}: ` : "AI: ";
+    return { role: "assistant", content: `${prefix}${m.content}` };
+  });
+}
+
+export function buildTurnCue(agentName: string): string {
+  const safeName = String(agentName || "").trim() || "AI";
+  return [
+    `It is now ${safeName}'s turn.`,
+    "Reply to the most recent message above and continue the conversation naturally.",
+    "Do not restart from the beginning.",
+    `Do not prefix your reply with \"${safeName}:\".`,
+  ].join(" ");
+}
+
+export function composeCombinedSystemPrompt(params: {
+  scenarioText: string;
+  aboutMeBlock: string;
+  memorySummaryBlock?: string;
+  agentPrompt: string;
+  responseGuidelinesBlock: string;
+  stopToolEnabled: boolean;
+  stopToolInstructions: string;
+}): string {
+  const {
+    scenarioText,
+    aboutMeBlock,
+    memorySummaryBlock,
+    agentPrompt,
+    responseGuidelinesBlock,
+    stopToolEnabled,
+    stopToolInstructions,
+  } = params;
+
+  return [
+    scenarioText,
+    aboutMeBlock,
+    memorySummaryBlock || "",
+    agentPrompt,
+    responseGuidelinesBlock,
+    stopToolEnabled ? stopToolInstructions : "",
+  ]
+    .filter((p) => p && String(p).trim())
+    .join("\n\n");
+}
+
+export function buildProviderMessagesForAgentTurn(params: {
+  historyMessages: DbMessageLike[];
+  agentNameById: Record<string, string>;
+  userName: string;
+  agentName: string;
+  scenarioText: string;
+  aboutMeBlock: string;
+  memorySummaryBlock?: string;
+  agentPrompt: string;
+  responseGuidelinesBlock: string;
+  stopToolEnabled: boolean;
+  stopToolInstructions: string;
+}): { combinedSystemPrompt: string; messages: ChatMessage[] } {
+  const {
+    historyMessages,
+    agentNameById,
+    userName,
+    agentName,
+    scenarioText,
+    aboutMeBlock,
+    memorySummaryBlock,
+    agentPrompt,
+    responseGuidelinesBlock,
+    stopToolEnabled,
+    stopToolInstructions,
+  } = params;
+
+  const multiAgent = dbMessagesToMultiAgentChatMessages({
+    messages: historyMessages,
+    agentNameById,
+    userName,
+  });
+
+  const combinedSystemPrompt = composeCombinedSystemPrompt({
+    scenarioText,
+    aboutMeBlock,
+    memorySummaryBlock,
+    agentPrompt,
+    responseGuidelinesBlock,
+    stopToolEnabled,
+    stopToolInstructions,
+  });
+
+  const withSystem = withSystemPrompt(multiAgent, combinedSystemPrompt);
+  const withTurnCue: ChatMessage[] = [
+    ...withSystem,
+    { role: "user", content: buildTurnCue(agentName) },
+  ];
+
+  return { combinedSystemPrompt, messages: withTurnCue };
+}
+

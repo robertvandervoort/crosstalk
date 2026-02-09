@@ -2,7 +2,7 @@ import { test, expect } from "@playwright/test";
 
 test("home loads", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByText("Crosstalk")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Crosstalk" })).toBeVisible();
   await expect(page.getByRole("button", { name: "New conversation" })).toBeVisible();
 });
 
@@ -30,8 +30,11 @@ test("settings loads (stubbed endpoints API)", async ({ page }) => {
   });
 
   await page.goto("/settings");
-  await expect(page.getByText("Endpoints (connection configs)")).toBeVisible();
-  await expect(page.getByText("Agents (characters)")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "System Endpoint" })).toBeVisible();
+  await expect(page.getByText("Agent endpoints (connection configs)")).toBeVisible();
+
+  await page.goto("/settings/agents");
+  await expect(page.getByRole("heading", { name: "Agents (characters)" })).toBeVisible();
 });
 
 test("chat loads (stubbed APIs)", async ({ page }) => {
