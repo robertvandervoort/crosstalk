@@ -30,6 +30,8 @@ export function createAdapterForEndpoint(params: {
       if (!apiKey) throw new Error("OpenAI endpoint requires an API key");
       return createOpenAIAdapter({ apiKey });
     }
+    case "LM_STUDIO":
+    case "VLLM":
     case "OPENAI_COMPATIBLE": {
       if (!endpoint.baseUrl)
         throw new Error("OpenAI-compatible endpoint requires a baseUrl");

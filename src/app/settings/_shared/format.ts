@@ -6,8 +6,12 @@ export function providerLabel(p: ProviderType): string {
       return "OpenAI";
     case "ANTHROPIC":
       return "Anthropic (Claude)";
+    case "LM_STUDIO":
+      return "LM Studio (OpenAI-compatible)";
+    case "VLLM":
+      return "vLLM (OpenAI-compatible)";
     case "OPENAI_COMPATIBLE":
-      return "OpenAI-compatible (vLLM / LM Studio / etc.)";
+      return "Other OpenAI-compatible";
     case "OLLAMA":
       return "Ollama";
     default:

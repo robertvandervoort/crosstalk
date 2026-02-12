@@ -1,4 +1,5 @@
 import { deleteEndpoint, getEndpointPublic, updateEndpoint } from "@/lib/repos/endpoints";
+import { getSystemEndpointSettings } from "@/lib/repos/appSettings";
 
 export const runtime = "nodejs";
 
@@ -28,7 +29,22 @@ export async function PATCH(
   if (body.providerType !== undefined) patch.providerType = body.providerType as any;
   if (body.baseUrl !== undefined)
     patch.baseUrl = body.baseUrl ? String(body.baseUrl) : null;
-  if (body.enabled !== undefined) patch.enabled = Boolean(body.enabled);
+  if (body.enabled !== undefined) {
+    const nextEnabled = Boolean(body.enabled);
+    if (!nextEnabled) {
+      const system = await getSystemEndpointSettings();
+      if (system.endpointId === id) {
+        return Response.json(
+          {
+            error:
+              "Cannot disable the System Endpoint. Select a different System Endpoint first.",
+          },
+          { status: 400 },
+        );
+      }
+    }
+    patch.enabled = nextEnabled;
+  }
   if (body.sortOrder !== undefined) patch.sortOrder = Number(body.sortOrder);
   if (body.apiKey !== undefined) patch.apiKey = body.apiKey ? String(body.apiKey) : null;
 

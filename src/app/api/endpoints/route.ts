@@ -2,7 +2,14 @@ import { createEndpoint, listEndpointsPublic } from "@/lib/repos/endpoints";
 
 export const runtime = "nodejs";
 
-const PROVIDERS = ["OPENAI", "ANTHROPIC", "OPENAI_COMPATIBLE", "OLLAMA"] as const;
+const PROVIDERS = [
+  "OPENAI",
+  "ANTHROPIC",
+  "LM_STUDIO",
+  "VLLM",
+  "OPENAI_COMPATIBLE",
+  "OLLAMA",
+] as const;
 type ProviderType = (typeof PROVIDERS)[number];
 
 export async function GET() {
@@ -27,7 +34,12 @@ export async function POST(request: Request) {
   const baseUrl = body.baseUrl ? String(body.baseUrl).trim() : "";
   const apiKey = body.apiKey ? String(body.apiKey).trim() : "";
 
-  if (providerType === "OPENAI_COMPATIBLE" || providerType === "OLLAMA") {
+  if (
+    providerType === "OPENAI_COMPATIBLE" ||
+    providerType === "LM_STUDIO" ||
+    providerType === "VLLM" ||
+    providerType === "OLLAMA"
+  ) {
     if (!baseUrl) {
       return Response.json(
         { error: "baseUrl is required for this providerType" },

@@ -10,6 +10,8 @@ datasource db {
 enum EndpointProviderType {
   OPENAI
   ANTHROPIC
+  LM_STUDIO
+  VLLM
   OPENAI_COMPATIBLE
   OLLAMA
 }
@@ -151,6 +153,7 @@ model Message {
   role           MessageRole
   content        String
   tokenEstimate  Int?
+  roundIndex     Int?
   createdAt      DateTime    @default(now())
 
   conversation   Conversation @relation("ConversationMessages", fields: [conversationId], references: [id], onDelete: Cascade)
@@ -161,6 +164,7 @@ model Message {
   forkedConversations Conversation[] @relation("ConversationForkedFromMessage")
 
   @@index([conversationId, createdAt])
+  @@index([conversationId, roundIndex])
   @@index([endpointId, createdAt])
   @@index([agentId, createdAt])
 }

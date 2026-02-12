@@ -1,4 +1,10 @@
-export type ProviderType = "OPENAI" | "ANTHROPIC" | "OPENAI_COMPATIBLE" | "OLLAMA";
+export type ProviderType =
+  | "OPENAI"
+  | "ANTHROPIC"
+  | "LM_STUDIO"
+  | "VLLM"
+  | "OPENAI_COMPATIBLE"
+  | "OLLAMA";
 
 export type ConnectionStatus = "unknown" | "ok" | "fail";
 
@@ -41,6 +47,28 @@ export type ScenarioPublic = {
 };
 
 export type ModelInfo = { id: string; label?: string };
+
+export type ConnectModelInfo = {
+  id: string;
+  label?: string;
+  kind?: string;
+  state?: string;
+  capabilities?: string[];
+  maxContextTokens?: number | null;
+  loadedContextTokens?: number | null;
+};
+
+export type ConnectWarning = { message: string; details?: unknown };
+
+export type ConnectResult =
+  | { ok: true; providerType: ProviderType; models: ConnectModelInfo[]; warnings?: ConnectWarning[] }
+  | {
+      ok: false;
+      providerType: ProviderType;
+      models: ConnectModelInfo[];
+      message: string;
+      details?: unknown;
+    };
 
 export type AutopilotSettingsPublic = {
   toolEnabled: boolean;

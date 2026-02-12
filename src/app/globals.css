@@ -3,6 +3,7 @@
 :root {
   --background: #ffffff;
   --foreground: #171717;
+  color-scheme: light;
 }
 
 @theme inline {
@@ -16,6 +17,14 @@
   :root {
     --background: #0a0a0a;
     --foreground: #ededed;
+    color-scheme: dark;
+  }
+
+  /* Helps native <select> menus match dark mode (notably on Windows Chrome). */
+  select option,
+  select optgroup {
+    background-color: var(--background);
+    color: var(--foreground);
   }
 }
 

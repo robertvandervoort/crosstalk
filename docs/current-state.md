@@ -1,6 +1,6 @@
 # Crosstalk — Current state
 
-Last updated: 2026-02-09 09:43:32 CST
+Last updated: 2026-02-10 15:49:05 CST
 
 ## High-level
 
@@ -18,10 +18,10 @@ Reference: `prisma/schema.prisma`
 
 ### Endpoints (connection configs)
 
-`Endpoint` is provider + connection details:
+`Endpoint` is engine/provider + connection details:
 
-- `providerType`: `OPENAI` | `ANTHROPIC` | `OPENAI_COMPATIBLE` | `OLLAMA`
-- `baseUrl`: used by providers that require it (notably `OPENAI_COMPATIBLE`)
+- `providerType`: `OPENAI` | `ANTHROPIC` | `LM_STUDIO` | `VLLM` | `OPENAI_COMPATIBLE` | `OLLAMA`
+- `baseUrl`: used by providers/engines that require it (notably `LM_STUDIO`, `VLLM`, `OPENAI_COMPATIBLE`, `OLLAMA`)
 - `apiKey*`: stored **encrypted at rest** (AES-256-GCM; see `CROSSTALK_ENCRYPTION_KEY`)
 
 Endpoints are reusable: multiple agents can point at the same endpoint.
@@ -29,6 +29,11 @@ Endpoints are reusable: multiple agents can point at the same endpoint.
 #### System Endpoint (utilities)
 
 Crosstalk also supports a single **System Endpoint** used for platform utilities (for example: summarization and background tasks). Unlike agents, the System Endpoint has a single global **model selection** that is not configured per-utility.
+
+The System Endpoint also stores **discovered context metadata** for the selected model when available:
+
+- `loadedContextTokens` (preferred effective context, when the engine exposes it)
+- `maxContextTokens` (declared max context)
 
 ### Agents (characters)
 
@@ -53,7 +58,7 @@ Crosstalk also supports a single **System Endpoint** used for platform utilities
 
 - `Conversation`: container for a chat history, optional `scenarioId`, and **fork provenance** (`forkedFromConversationId`, `forkedFromMessageId`)
 - `ConversationParticipant`: join table of `Conversation` ↔ `Agent`, with `active` + `sortOrder` (drives turn order)
-- `Message`: `USER` / `ASSISTANT` / `SYSTEM`, associated to `agentId` for assistant messages (and `endpointId` is still present for legacy/back-compat)
+- `Message`: `USER` / `ASSISTANT` / `SYSTEM`, associated to `agentId` for assistant messages (and `endpointId` is still present for legacy/back-compat). New messages also store a per-conversation `roundIndex` used for round-aware summarization.
 - `Run`: tracks a `/turn` execution (`PENDING`/`RUNNING`/`COMPLETED`/`STOPPED`/`ERROR`)
 - `AppSetting`: key/value store for global settings (user name, about-me profile, response guidelines, system endpoint selection, autopilot settings)
 
@@ -62,7 +67,12 @@ Crosstalk also supports a single **System Endpoint** used for platform utilities
 Reference: `src/app/api/**`
 
 - **Settings**: `GET|PATCH /api/settings`
-- **Endpoints**: `GET|POST /api/endpoints`, `GET|PATCH|DELETE /api/endpoints/:id`, `GET /api/endpoints/:id/models`, `POST /api/endpoints/:id/test`
+- **Endpoints**:
+  - `GET|POST /api/endpoints`
+  - `GET|PATCH|DELETE /api/endpoints/:id`
+  - `POST /api/endpoints/:id/connect` (health + model discovery + metadata)
+  - `POST /api/endpoints/:id/test` (legacy/basic model-list test)
+  - `POST /api/endpoints/preview/connect` (connect for draft configs; no DB write)
 - **Agents**: `GET|POST /api/agents`, `GET|PATCH|DELETE /api/agents/:id`
 - **Scenarios**: `GET|POST /api/scenarios`, `GET|PATCH|DELETE /api/scenarios/:id`
 - **Conversations**:
@@ -106,6 +116,7 @@ For each agent response, the combined system prompt is:
 - **Modal UX**: the summary modal is bounded to the viewport and uses an internal scrollbar for long summaries and past summaries.
 - **Stored**: summaries are persisted and linked to a conversation + a message boundary (`upToMessageId`) so they’re ordered and attributable.
 - **Automatic (intervals)**: during long autopilot runs, the server periodically creates an `AUTO` summary (best-effort) and then injects the latest summary into subsequent agent turns so models can maintain continuity beyond their context window.
+- **Round-aware chunking**: summary generation chunks the transcript by **whole rounds** when possible (never splits a message; falls back to message-level only when a single round cannot fit the budget).
 - **Inline display (optional)**: Settings > General includes a summary display mode that controls whether stored summaries also appear inline in the chat transcript.
 
 ### Turn cue (multi-agent continuity)
@@ -130,6 +141,8 @@ Note: regenerating a historical message does **not** automatically regenerate or
 ### Context trimming
 
 Each agent is given the conversation history trimmed to fit its configured `contextWindowTokens`. Trimming uses a best-effort token estimate heuristic with a safety margin.
+
+When the System Endpoint’s context metadata is known, summarization uses that effective context (`loadedContextTokens` preferred) to compute safer chunk budgets, and the server clamps agent output token budgets to a **summarizable maximum** so single-message fallback summarization is always safe.
 
 ### Autopilot behavior (AI-only loop)
 
@@ -164,6 +177,10 @@ If configured in Settings > Autopilot, the chat client reacts to `autopilot_stop
 ## UI (pages)
 
 Reference: `src/app/**`
+
+- UI theme follows `prefers-color-scheme` (no in-app toggle). `src/app/globals.css` sets `color-scheme` accordingly so native form controls (notably `<select>` menus) render correctly in dark mode on Windows Chrome.
+- System Endpoint setup requires a valid Base URL before **Connect** becomes enabled; Connect is positioned between the Base URL/API key inputs and the model selector to keep the flow obvious.
+- Agent endpoint creation likewise keeps **Connect** disabled until Base URL validation passes (where applicable), and presents Connect as a centered call-to-action between the connection inputs and the status box.
 
 - `/settings`: redirects to `/settings/endpoints`
 - `/settings/endpoints`: endpoints (connection configs)
@@ -205,12 +222,12 @@ LLM settings are passed through where supported:
 
 ## Endpoint testing and failure reporting
 
-Reference: `src/app/api/endpoints/[id]/test/route.ts`
+Reference: `src/app/api/endpoints/[id]/connect/route.ts`
 
-Endpoint test failures return structured JSON with:
+Endpoint connect failures return structured JSON with:
 
 - a human-friendly `message`
 - detailed diagnostics under `details` (e.g., DNS errors, connection refused, upstream response issues)
 
-The Settings UI surfaces this in a modal when a test fails.
+The Settings UI surfaces this in a modal when a connect fails (and the failure indicator is clickable).
 

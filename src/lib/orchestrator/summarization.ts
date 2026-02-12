@@ -96,12 +96,70 @@ export type SummaryDebugEvent =
 // We keep it conservative because local inference stacks (LM Studio/llama.cpp)
 // can become unstable with repeated very-long-context requests on some GPUs/drivers.
 const DEFAULT_CHUNK_TOKEN_LIMIT = 6_000;
+const MAX_SAFE_CHUNK_TOKEN_LIMIT = 12_000;
 
-function computeMaxSummaryTokens(minAgentContextWindowTokens: number | null): number {
-  if (!minAgentContextWindowTokens || minAgentContextWindowTokens <= 0) return 2048;
-  const estimate = Math.floor(minAgentContextWindowTokens * 0.1);
-  // Keep summaries smaller by default to reduce repeated long-context work.
-  return Math.min(2048, Math.max(512, estimate));
+function computeMaxSummaryTokens(params: {
+  minAgentContextWindowTokens: number | null;
+  systemContextTokens: number | null;
+}): number {
+  const { minAgentContextWindowTokens, systemContextTokens } = params;
+
+  // Base: keep summaries relatively small to reduce repeated long-context work.
+  let base = 2048;
+  if (minAgentContextWindowTokens && minAgentContextWindowTokens > 0) {
+    const estimate = Math.floor(minAgentContextWindowTokens * 0.1);
+    base = Math.min(2048, Math.max(512, estimate));
+  }
+
+  if (!systemContextTokens || systemContextTokens <= 0) return base;
+
+  // Cap by system context so we never reserve too much output budget on small-context models.
+  const capBySystem = Math.floor(systemContextTokens * 0.12); // ~12% of context
+  return Math.min(base, Math.max(256, Math.min(2048, capBySystem)));
+}
+
+function computeChunkTokenLimit(params: {
+  systemContextTokens: number | null;
+  maxOutputTokens: number;
+}): number {
+  const { systemContextTokens, maxOutputTokens } = params;
+  if (!systemContextTokens || systemContextTokens <= 0) return DEFAULT_CHUNK_TOKEN_LIMIT;
+
+  const C = systemContextTokens;
+  const O = Math.max(128, Math.floor(maxOutputTokens));
+  const S = O; // worst-case previous summary tokens (bounded by maxTokens)
+  const H = 512; // prompt + framing overhead (heuristic)
+  const B = Math.max(256, Math.floor(C * 0.02)); // buffer for estimation error / tokenization variance
+
+  const transcriptBudget = Math.floor((C - O - S - H - B) * 0.9);
+  if (!Number.isFinite(transcriptBudget) || transcriptBudget <= 0) return 800;
+
+  return Math.min(MAX_SAFE_CHUNK_TOKEN_LIMIT, Math.max(800, transcriptBudget));
+}
+
+export function computeSystemSummaryBudgets(params: {
+  systemContextTokens: number | null;
+  minAgentContextWindowTokens: number | null;
+}): {
+  maxOutputTokens: number;
+  intermediateMaxOutputTokens: number;
+  chunkTokenLimit: number;
+  safeSingleMessageTranscriptTokens: number;
+} {
+  const maxOutputTokens = computeMaxSummaryTokens({
+    minAgentContextWindowTokens: params.minAgentContextWindowTokens,
+    systemContextTokens: params.systemContextTokens,
+  });
+  const chunkTokenLimit = computeChunkTokenLimit({
+    systemContextTokens: params.systemContextTokens,
+    maxOutputTokens,
+  });
+  return {
+    maxOutputTokens,
+    intermediateMaxOutputTokens: Math.min(maxOutputTokens, 1024),
+    chunkTokenLimit,
+    safeSingleMessageTranscriptTokens: chunkTokenLimit,
+  };
 }
 
 function buildSummarySystemPrompt(maxOutputTokens: number): string {
@@ -127,24 +185,97 @@ function labelForAssistant(params: {
   return agentNameById[agentId] ?? "AI";
 }
 
-function formatTranscriptLines(params: {
-  messages: Array<Pick<Message, "role" | "content" | "agentId">>;
-  userName: string;
-  agentNameById: Record<string, string>;
-}): string[] {
-  const { messages, userName, agentNameById } = params;
-  const lines: string[] = [];
-  for (const m of messages) {
-    if (m.role === "SYSTEM") continue;
+type TranscriptMessage = Pick<Message, "id" | "role" | "content" | "agentId" | "roundIndex">;
+
+type TranscriptItem = {
+  effectiveRoundIndex: number;
+  line: string;
+  tokenEstimate: number;
+};
+
+function inferRoundIndexes(messages: TranscriptMessage[]): number[] {
+  const out: number[] = new Array(messages.length);
+  let started = false;
+  let round = 0;
+  const seenAssistantAgents = new Set<string>();
+
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i]!;
+
     if (m.role === "USER") {
-      lines.push(`${userName}: ${m.content}`);
+      if (started) round += 1;
+      started = true;
+      seenAssistantAgents.clear();
+      out[i] = round;
       continue;
     }
+
     // ASSISTANT
-    const speaker = labelForAssistant({ agentId: m.agentId ?? null, agentNameById });
-    lines.push(`${speaker}: ${m.content}`);
+    if (!started) started = true;
+    const agentId = m.agentId ? String(m.agentId) : "";
+    if (agentId) {
+      // Heuristic for legacy autopilot transcripts: treat a repeated agent as the start of a new cycle.
+      if (seenAssistantAgents.has(agentId)) {
+        round += 1;
+        seenAssistantAgents.clear();
+      }
+      seenAssistantAgents.add(agentId);
+    }
+    out[i] = round;
   }
-  return lines;
+
+  return out;
+}
+
+function computeEffectiveRoundIndexes(messages: TranscriptMessage[]): number[] {
+  const firstStored = messages.findIndex((m) => typeof m.roundIndex === "number");
+  if (firstStored < 0) return inferRoundIndexes(messages);
+
+  const firstStoredRound = messages[firstStored]!.roundIndex as number;
+  const prefix = messages.slice(0, firstStored);
+  const suffix = messages.slice(firstStored);
+
+  const prefixInferred = inferRoundIndexes(prefix);
+  const prefixMax = prefixInferred.length ? Math.max(...prefixInferred) : -1;
+  const offset = firstStoredRound - (prefixMax + 1);
+
+  const out: number[] = new Array(messages.length);
+  for (let i = 0; i < prefix.length; i++) out[i] = prefixInferred[i]! + offset;
+
+  for (let i = 0; i < suffix.length; i++) {
+    const m = suffix[i]!;
+    out[firstStored + i] =
+      typeof m.roundIndex === "number" ? (m.roundIndex as number) : firstStoredRound + i;
+  }
+
+  return out;
+}
+
+function buildTranscriptItems(params: {
+  messages: TranscriptMessage[];
+  userName: string;
+  agentNameById: Record<string, string>;
+}): TranscriptItem[] {
+  const { messages, userName, agentNameById } = params;
+  const effectiveRounds = computeEffectiveRoundIndexes(messages);
+
+  const items: TranscriptItem[] = [];
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i]!;
+    if (m.role === "SYSTEM") continue;
+
+    const line =
+      m.role === "USER"
+        ? `${userName}: ${m.content}`
+        : `${labelForAssistant({ agentId: m.agentId ?? null, agentNameById })}: ${m.content}`;
+
+    items.push({
+      effectiveRoundIndex: effectiveRounds[i] ?? 0,
+      line,
+      tokenEstimate: estimateTokensForText(line) + 2,
+    });
+  }
+  return items;
 }
 
 function chunkTranscriptLines(lines: string[], tokenLimit: number): string[] {
@@ -167,6 +298,49 @@ function chunkTranscriptLines(lines: string[], tokenLimit: number): string[] {
   }
   flush();
   return out;
+}
+
+function chunkTranscriptItemsByRound(items: TranscriptItem[], tokenLimit: number): string[] {
+  const rounds: Array<{ round: number; lines: string[]; tokens: number }> = [];
+  for (const it of items) {
+    const last = rounds[rounds.length - 1];
+    if (!last || last.round !== it.effectiveRoundIndex) {
+      rounds.push({ round: it.effectiveRoundIndex, lines: [it.line], tokens: it.tokenEstimate });
+    } else {
+      last.lines.push(it.line);
+      last.tokens += it.tokenEstimate;
+    }
+  }
+
+  const chunks: string[] = [];
+  let bufLines: string[] = [];
+  let bufTokens = 0;
+
+  const flush = () => {
+    if (!bufLines.length) return;
+    chunks.push(bufLines.join("\n"));
+    bufLines = [];
+    bufTokens = 0;
+  };
+
+  for (const r of rounds) {
+    if (r.tokens > tokenLimit) {
+      // Prefer not to split a round, but if a single round is too large, fallback to message-level chunking.
+      flush();
+      for (const c of chunkTranscriptLines(r.lines, tokenLimit)) chunks.push(c);
+      continue;
+    }
+
+    if (bufLines.length && bufTokens + r.tokens > tokenLimit) flush();
+    if (bufLines.length) {
+      bufLines.push(""); // blank line between rounds for readability
+      bufTokens += 1;
+    }
+    bufLines.push(...r.lines);
+    bufTokens += r.tokens;
+  }
+  flush();
+  return chunks;
 }
 
 async function getMinActiveAgentContextWindowTokens(conversationId: string): Promise<number | null> {
@@ -232,8 +406,15 @@ export async function generateConversationSummary({
     getUserName(),
     getMinActiveAgentContextWindowTokens(conversationId),
   ]);
-  const maxOutputTokens = computeMaxSummaryTokens(minCtx);
-  const intermediateMaxOutputTokens = Math.min(maxOutputTokens, 1024);
+  const systemContextTokens =
+    systemSettings.loadedContextTokens ?? systemSettings.maxContextTokens ?? null;
+  const budgets = computeSystemSummaryBudgets({
+    systemContextTokens,
+    minAgentContextWindowTokens: minCtx,
+  });
+  const maxOutputTokens = budgets.maxOutputTokens;
+  const intermediateMaxOutputTokens = budgets.intermediateMaxOutputTokens;
+  const chunkTokenLimit = budgets.chunkTokenLimit;
 
   // Determine prior summary to increment from.
   const latest = await getLatestConversationSummary(conversationId);
@@ -250,7 +431,7 @@ export async function generateConversationSummary({
       createdAt: { lte: upToMessage.createdAt },
     },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-    select: { id: true, role: true, content: true, agentId: true, createdAt: true },
+    select: { id: true, role: true, content: true, agentId: true, roundIndex: true, createdAt: true },
   });
 
   // If we have a previous summary, only include new messages since its boundary.
@@ -265,13 +446,13 @@ export async function generateConversationSummary({
     allAgents.map((a) => [a.id, String(a.name || "").trim() || "AI"]),
   ) as Record<string, string>;
 
-  const lines = formatTranscriptLines({
+  const items = buildTranscriptItems({
     messages: newMessages as any,
     userName,
     agentNameById,
   });
 
-  if (!lines.length) {
+  if (!items.length) {
     // Nothing new; return the previous summary (or empty if none).
     onDebugEvent?.({
       event: "meta",
@@ -280,7 +461,7 @@ export async function generateConversationSummary({
       systemEndpointId: systemSettings.endpointId,
       systemModel: systemSettings.selectedModel,
       maxOutputTokens,
-      chunkTokenLimit: DEFAULT_CHUNK_TOKEN_LIMIT,
+      chunkTokenLimit,
       usedPreviousSummary,
       previousSummaryId,
       previousSummaryUpToMessageId,
@@ -314,7 +495,7 @@ export async function generateConversationSummary({
     };
   }
 
-  const chunks = chunkTranscriptLines(lines, DEFAULT_CHUNK_TOKEN_LIMIT);
+  const chunks = chunkTranscriptItemsByRound(items, chunkTokenLimit);
 
   let runningSummary = previousSummaryText;
 
@@ -326,7 +507,7 @@ export async function generateConversationSummary({
     systemEndpointId: systemSettings.endpointId,
     systemModel: systemSettings.selectedModel,
     maxOutputTokens,
-    chunkTokenLimit: DEFAULT_CHUNK_TOKEN_LIMIT,
+    chunkTokenLimit,
     usedPreviousSummary,
     previousSummaryId,
     previousSummaryUpToMessageId,
@@ -473,7 +654,12 @@ export async function generateConversationSummary({
 }
 
 export function selectAutoSummaryCutoffMessageId(params: {
-  messages: Array<{ id: string; role: "USER" | "ASSISTANT" | "SYSTEM" }>;
+  messages: Array<{
+    id: string;
+    role: "USER" | "ASSISTANT" | "SYSTEM";
+    agentId?: string | null;
+    roundIndex?: number | null;
+  }>;
   latestSummaryUpToMessageId: string | null;
   keepLastMessages: number;
   triggerNewMessages: number;
@@ -491,10 +677,40 @@ export function selectAutoSummaryCutoffMessageId(params: {
     }
   }
 
-  const cutoffIdx = ua.length - keepLastMessages - 1;
-  const cutoff = ua[Math.max(0, cutoffIdx)];
+  const keepStartIdx = ua.length - keepLastMessages;
+  if (keepStartIdx <= 0) return null;
+
+  // Prefer round boundaries: keep the "last N messages" starting at the beginning of a round.
+  const uaTranscript = ua.map(
+    (m) =>
+      ({
+        id: m.id,
+        role: m.role as any,
+        content: "",
+        agentId: (m as any).agentId ?? null,
+        roundIndex:
+          typeof (m as any).roundIndex === "number" ? ((m as any).roundIndex as number) : null,
+      }) satisfies TranscriptMessage,
+  );
+  const rounds = computeEffectiveRoundIndexes(uaTranscript);
+
+  const keepRound = rounds[keepStartIdx] ?? null;
+  if (keepRound === null) return null;
+
+  let roundStartIdx = keepStartIdx;
+  while (roundStartIdx > 0 && rounds[roundStartIdx - 1] === keepRound) roundStartIdx -= 1;
+  const cutoffIdx = roundStartIdx - 1;
+  if (cutoffIdx < 0) return null;
+
+  const cutoff = ua[cutoffIdx];
   if (!cutoff?.id) return null;
   if (latestSummaryUpToMessageId && cutoff.id === latestSummaryUpToMessageId) return null;
+
+  if (latestSummaryUpToMessageId) {
+    const latestIdx = ua.findIndex((m) => m.id === latestSummaryUpToMessageId);
+    if (latestIdx >= 0 && cutoffIdx <= latestIdx) return null;
+  }
+
   return cutoff.id;
 }
 

@@ -3,11 +3,16 @@ import type { Message as DbMessage } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { activeRuns } from "@/lib/orchestrator/activeRuns";
 import { buildProviderMessagesForAgentTurn } from "@/lib/orchestrator/prompting";
-import { generateConversationSummary, selectAutoSummaryCutoffMessageId } from "@/lib/orchestrator/summarization";
+import {
+  computeSystemSummaryBudgets,
+  generateConversationSummary,
+  selectAutoSummaryCutoffMessageId,
+} from "@/lib/orchestrator/summarization";
 import {
   getAboutMe,
   getAutopilotSettings,
   getResponseGuidelines,
+  getSystemEndpointSettings,
   getUserName,
 } from "@/lib/repos/appSettings";
 import {
@@ -166,12 +171,42 @@ export async function POST(
           return;
         }
 
+        // If we know the System Endpoint's effective context, we can clamp agent outputs to a
+        // "summarizable maximum" so a single-message fallback is always safe.
+        const minAgentContextWindowTokens = agentsInOrder.reduce((min: number | null, a: any) => {
+          const v = a?.contextWindowTokens;
+          if (typeof v !== "number" || !Number.isFinite(v) || v <= 0) return min;
+          return min === null ? v : Math.min(min, v);
+        }, null);
+        const systemEndpointSettings = await getSystemEndpointSettings();
+        const systemContextTokens =
+          systemEndpointSettings.loadedContextTokens ??
+          systemEndpointSettings.maxContextTokens ??
+          null;
+        const safeAgentOutputTokensCap = systemContextTokens
+          ? Math.max(
+              256,
+              computeSystemSummaryBudgets({
+                systemContextTokens,
+                minAgentContextWindowTokens,
+              }).safeSingleMessageTranscriptTokens - 128,
+            )
+          : null;
+
         const allAgents = await prisma.agent.findMany({
           select: { id: true, name: true },
         });
         const agentNameById = Object.fromEntries(
           allAgents.map((a) => [a.id, String(a.name || "").trim() || "AI"]),
         ) as Record<string, string>;
+
+        const lastRound = await prisma.message.findFirst({
+          where: { conversationId, roundIndex: { not: null } },
+          orderBy: [{ roundIndex: "desc" }, { createdAt: "desc" }, { id: "desc" }],
+          select: { roundIndex: true },
+        });
+        let currentRoundIndex =
+          typeof lastRound?.roundIndex === "number" ? lastRound.roundIndex + 1 : 0;
 
         const turnRun = await prisma.run.create({
           data: {
@@ -190,6 +225,7 @@ export async function POST(
               conversationId,
               role: "USER",
               content: userText,
+              roundIndex: currentRoundIndex,
             },
           });
           // Keep conversation list ordering accurate.
@@ -330,15 +366,20 @@ export async function POST(
 
             let output = "";
             try {
+              const agentMaxTokensRaw =
+                typeof agent.maxResponseTokens === "number" ? agent.maxResponseTokens : undefined;
+              const maxTokens =
+                safeAgentOutputTokensCap !== null
+                  ? agentMaxTokensRaw === undefined
+                    ? safeAgentOutputTokensCap
+                    : Math.min(agentMaxTokensRaw, safeAgentOutputTokensCap)
+                  : agentMaxTokensRaw;
               for await (const delta of adapter.streamChat({
                 model: agent.selectedModel,
                 messages: trimmed.messages,
                 temperature:
                   typeof agent.temperature === "number" ? agent.temperature : undefined,
-                maxTokens:
-                  typeof agent.maxResponseTokens === "number"
-                    ? agent.maxResponseTokens
-                    : undefined,
+                maxTokens,
                 signal: abortController.signal,
               })) {
                 if (abortController.signal.aborted) break;
@@ -400,6 +441,7 @@ export async function POST(
                 endpointId: agent.endpointId,
                 agentId: agent.id,
                 content: finalText,
+                roundIndex: currentRoundIndex,
               },
             });
             // Keep conversation list ordering accurate.
@@ -431,6 +473,7 @@ export async function POST(
           }
 
           if (!autopilot) break;
+          currentRoundIndex += 1;
         }
 
         await prisma.run.update({

@@ -6,6 +6,8 @@ const RESPONSE_GUIDELINES_KEY = "responseGuidelines";
 
 const SYSTEM_ENDPOINT_ID_KEY = "systemEndpointId";
 const SYSTEM_ENDPOINT_MODEL_KEY = "systemEndpointModel";
+const SYSTEM_ENDPOINT_MAX_CONTEXT_TOKENS_KEY = "systemEndpointMaxContextTokens";
+const SYSTEM_ENDPOINT_LOADED_CONTEXT_TOKENS_KEY = "systemEndpointLoadedContextTokens";
 
 const SUMMARY_DISPLAY_MODE_KEY = "summaryDisplayMode";
 
@@ -24,6 +26,8 @@ export type AutopilotSettings = {
 export type SystemEndpointSettings = {
   endpointId: string | null;
   selectedModel: string | null;
+  maxContextTokens: number | null;
+  loadedContextTokens: number | null;
 };
 
 export type SummaryDisplayMode = "modal_only" | "inline_collapsed" | "inline_expanded";
@@ -99,7 +103,12 @@ export async function getSystemEndpointSettings(): Promise<SystemEndpointSetting
   const settings = await prisma.appSetting.findMany({
     where: {
       key: {
-        in: [SYSTEM_ENDPOINT_ID_KEY, SYSTEM_ENDPOINT_MODEL_KEY],
+        in: [
+          SYSTEM_ENDPOINT_ID_KEY,
+          SYSTEM_ENDPOINT_MODEL_KEY,
+          SYSTEM_ENDPOINT_MAX_CONTEXT_TOKENS_KEY,
+          SYSTEM_ENDPOINT_LOADED_CONTEXT_TOKENS_KEY,
+        ],
       },
     },
   });
@@ -110,10 +119,22 @@ export async function getSystemEndpointSettings(): Promise<SystemEndpointSetting
 
   const endpointId = String(byKey[SYSTEM_ENDPOINT_ID_KEY] ?? "").trim();
   const selectedModel = String(byKey[SYSTEM_ENDPOINT_MODEL_KEY] ?? "").trim();
+  const maxContextTokensRaw = String(byKey[SYSTEM_ENDPOINT_MAX_CONTEXT_TOKENS_KEY] ?? "").trim();
+  const loadedContextTokensRaw = String(
+    byKey[SYSTEM_ENDPOINT_LOADED_CONTEXT_TOKENS_KEY] ?? "",
+  ).trim();
+  const maxContextTokensNum = maxContextTokensRaw ? Number(maxContextTokensRaw) : NaN;
+  const loadedContextTokensNum = loadedContextTokensRaw ? Number(loadedContextTokensRaw) : NaN;
 
   return {
     endpointId: endpointId || null,
     selectedModel: selectedModel || null,
+    maxContextTokens:
+      Number.isFinite(maxContextTokensNum) && maxContextTokensNum > 0 ? maxContextTokensNum : null,
+    loadedContextTokens:
+      Number.isFinite(loadedContextTokensNum) && loadedContextTokensNum > 0
+        ? loadedContextTokensNum
+        : null,
   };
 }
 
@@ -128,6 +149,16 @@ export async function patchSystemEndpointSettings(
     writes.push({
       key: SYSTEM_ENDPOINT_MODEL_KEY,
       value: String(patch.selectedModel ?? "").trim(),
+    });
+  if (patch.maxContextTokens !== undefined)
+    writes.push({
+      key: SYSTEM_ENDPOINT_MAX_CONTEXT_TOKENS_KEY,
+      value: String(patch.maxContextTokens ?? "").trim(),
+    });
+  if (patch.loadedContextTokens !== undefined)
+    writes.push({
+      key: SYSTEM_ENDPOINT_LOADED_CONTEXT_TOKENS_KEY,
+      value: String(patch.loadedContextTokens ?? "").trim(),
     });
 
   if (writes.length) {

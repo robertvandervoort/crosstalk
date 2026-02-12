@@ -69,6 +69,9 @@ export async function PATCH(request: Request) {
       s.selectedModel === undefined
         ? current.selectedModel
         : String(s.selectedModel ?? "").trim() || null;
+    const selectedModelChanged =
+      s.selectedModel !== undefined && nextSelectedModel !== current.selectedModel;
+    const endpointChanged = s.endpointId !== undefined && nextEndpointId !== current.endpointId;
 
     if (nextEndpointId && !nextSelectedModel) {
       return Response.json(
@@ -76,6 +79,15 @@ export async function PATCH(request: Request) {
         { status: 400 },
       );
     }
+
+    const shouldClearModelMeta = !nextEndpointId || !nextSelectedModel || selectedModelChanged || endpointChanged;
+    const parseNumOrNull = (v: unknown): number | null => {
+      if (v === null) return null;
+      const raw = String(v ?? "").trim();
+      if (!raw) return null;
+      const n = Number(raw);
+      return Number.isFinite(n) && n > 0 ? n : null;
+    };
 
     systemEndpoint = await patchSystemEndpointSettings({
       endpointId: s.endpointId === undefined ? undefined : nextEndpointId,
@@ -85,6 +97,18 @@ export async function PATCH(request: Request) {
             ? undefined
             : null
           : nextSelectedModel,
+      maxContextTokens:
+        s.maxContextTokens === undefined
+          ? shouldClearModelMeta
+            ? null
+            : undefined
+          : parseNumOrNull(s.maxContextTokens),
+      loadedContextTokens:
+        s.loadedContextTokens === undefined
+          ? shouldClearModelMeta
+            ? null
+            : undefined
+          : parseNumOrNull(s.loadedContextTokens),
     });
   }
 
