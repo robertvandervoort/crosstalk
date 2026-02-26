@@ -27,9 +27,25 @@ export async function PATCH(
   const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
 
   const patch: Record<string, unknown> = {};
-  if (body.title !== undefined) patch.title = body.title ? String(body.title) : null;
+  if (body.title !== undefined) {
+    const raw = body.title === null ? "" : String(body.title);
+    const trimmed = raw.trim();
+    const collapsed = trimmed.replace(/\s+/g, " ").trim();
+    patch.title = collapsed ? collapsed.slice(0, 200) : null;
+  }
   if (body.scenarioId !== undefined)
     patch.scenarioId = body.scenarioId ? String(body.scenarioId) : null;
+  if (body.archived !== undefined) {
+    if (typeof body.archived === "boolean") {
+      patch.archived = body.archived;
+    } else if (typeof body.archived === "number") {
+      patch.archived = body.archived !== 0;
+    } else if (typeof body.archived === "string") {
+      const v = body.archived.trim().toLowerCase();
+      if (v === "true" || v === "1" || v === "yes") patch.archived = true;
+      if (v === "false" || v === "0" || v === "no") patch.archived = false;
+    }
+  }
 
   const conversation = await prisma.conversation.update({
     where: { id },

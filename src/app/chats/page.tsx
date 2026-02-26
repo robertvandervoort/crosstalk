@@ -1,35 +1,19 @@
-import Link from "next/link";
-
 import { prisma } from "@/lib/db";
 import { NewConversationButton } from "../new-conversation-button";
+import { ChatsClient, type ConversationPreviewClient } from "./chats-client";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-type ConversationPreview = {
-  id: string;
-  title: string | null;
-  createdAt: Date;
-  updatedAt: Date;
-  forkedFromConversationId: string | null;
-  forkedFromMessageId: string | null;
-  messageCount: number;
-  lastMessage: null | {
-    role: "USER" | "ASSISTANT" | "SYSTEM";
-    content: string;
-    createdAt: Date;
-    agentId: string | null;
-    agentName: string | null;
-  };
-};
-
 export default async function ChatsPage() {
   const rows = await prisma.conversation.findMany({
+    where: { archived: false },
     orderBy: { updatedAt: "desc" },
     take: 50,
     select: {
       id: true,
       title: true,
+      archived: true,
       createdAt: true,
       updatedAt: true,
       forkedFromConversationId: true,
@@ -62,14 +46,14 @@ export default async function ChatsPage() {
     agents.map((a) => [a.id, String(a.name || "").trim() || "AI"]),
   ) as Record<string, string>;
 
-  const conversations: ConversationPreview[] = rows.map((c) => {
+  const conversations: ConversationPreviewClient[] = rows.map((c) => {
     const last = c.messages[0];
     const lastAgentName = last?.agentId ? agentNameById[last.agentId] : null;
     return {
       id: c.id,
       title: c.title,
-      createdAt: c.createdAt,
-      updatedAt: c.updatedAt,
+      archived: Boolean(c.archived),
+      updatedAtLabel: c.updatedAt.toLocaleString(),
       forkedFromConversationId: c.forkedFromConversationId,
       forkedFromMessageId: c.forkedFromMessageId,
       messageCount: c._count.messages,
@@ -77,8 +61,6 @@ export default async function ChatsPage() {
         ? {
             role: last.role,
             content: last.content,
-            createdAt: last.createdAt,
-            agentId: last.agentId,
             agentName: lastAgentName,
           }
         : null,
@@ -95,65 +77,7 @@ export default async function ChatsPage() {
         <NewConversationButton />
       </div>
 
-      {conversations.length === 0 ? (
-        <div className="rounded-xl border border-white/10 bg-white/5 p-4 text-sm text-white/70">
-          No conversations yet. Create one to get started.
-        </div>
-      ) : (
-        <div className="grid gap-3">
-          {conversations.map((c) => {
-            const title = (c.title || "").trim() || "Untitled";
-            const last = c.lastMessage;
-            const preview =
-              last?.content?.trim()
-                ? last.content.trim().slice(0, 160) + (last.content.trim().length > 160 ? "…" : "")
-                : "";
-            const speaker =
-              last?.role === "ASSISTANT"
-                ? last.agentName || "AI"
-                : last?.role === "USER"
-                  ? "You"
-                  : last?.role === "SYSTEM"
-                    ? "System"
-                    : "";
-
-            return (
-              <Link
-                key={c.id}
-                href={`/chat/${c.id}`}
-                className="block rounded-xl border border-white/10 bg-white/5 p-4 hover:bg-white/10"
-              >
-                <div className="flex items-start justify-between gap-4">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="truncate text-sm font-semibold">{title}</h2>
-                      {c.forkedFromConversationId ? (
-                        <span className="rounded-full border border-white/10 bg-black/20 px-2 py-0.5 text-[11px] text-white/70">
-                          Fork
-                        </span>
-                      ) : null}
-                      <span className="rounded-full border border-white/10 bg-black/20 px-2 py-0.5 text-[11px] text-white/60">
-                        {c.messageCount} messages
-                      </span>
-                    </div>
-                    {preview ? (
-                      <p className="mt-1 line-clamp-2 text-sm text-white/70">
-                        <span className="text-white/80">{speaker}:</span> {preview}
-                      </p>
-                    ) : (
-                      <p className="mt-1 text-sm text-white/50">No messages yet</p>
-                    )}
-                  </div>
-                  <div className="shrink-0 text-right text-xs text-white/50">
-                    <div>Updated</div>
-                    <div className="font-mono">{new Date(c.updatedAt).toLocaleString()}</div>
-                  </div>
-                </div>
-              </Link>
-            );
-          })}
-        </div>
-      )}
+      <ChatsClient initialConversations={conversations} />
     </div>
   );
 }

@@ -47,16 +47,42 @@ export type ParticipantLists = {
   available: Participant[];
 };
 
+export type AvailableParticipantsPageInfo = {
+  offset: number;
+  limit: number;
+  total: number;
+  hasMore: boolean;
+};
+
 export function ParticipantsPanel(props: {
   data: ParticipantLists;
   saving: boolean;
   onChange: (next: ParticipantLists) => void;
   onSave: (next: ParticipantLists) => Promise<void>;
+  availablePage?: AvailableParticipantsPageInfo | null;
+  onAvailablePageChange?: (nextOffset: number) => void;
+  collapseAvailableByDefault?: boolean;
 }) {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
   const [activeDragId, setActiveDragId] = React.useState<string | null>(null);
   const [expandedByAgentId, setExpandedByAgentId] = React
     .useState<Record<string, boolean>>({});
+
+  const [availableCollapsed, setAvailableCollapsed] = React.useState(
+    Boolean(props.collapseAvailableByDefault),
+  );
+  const [availableCollapseTouched, setAvailableCollapseTouched] = React.useState(false);
+
+  React.useEffect(() => {
+    if (!props.collapseAvailableByDefault) return;
+    if (availableCollapseTouched) return;
+    setAvailableCollapsed(true);
+  }, [props.collapseAvailableByDefault, availableCollapseTouched]);
+
+  const toggleAvailableCollapsed = React.useCallback(() => {
+    setAvailableCollapseTouched(true);
+    setAvailableCollapsed((v) => !v);
+  }, []);
 
   const activeIds = props.data.active.map((p) => p.agentId);
   const availableIds = props.data.available.map((p) => p.agentId);
@@ -97,6 +123,51 @@ export function ParticipantsPanel(props: {
     await props.onSave(next);
   }
 
+  const availablePage = props.availablePage ?? null;
+  const availableShowing = props.data.available.length;
+  const availableStart =
+    availablePage && availablePage.total > 0 ? availablePage.offset + 1 : 0;
+  const availableEnd = availablePage
+    ? Math.min(availablePage.offset + availableShowing, availablePage.total)
+    : availableShowing;
+  const canPrev = Boolean(availablePage && availablePage.offset > 0);
+  const canNext = Boolean(
+    availablePage && availablePage.offset + availableShowing < availablePage.total,
+  );
+
+  const availableHeaderActions = availablePage ? (
+    <div className="flex items-center gap-2">
+      <span className="text-[11px] tabular-nums text-white/50">
+        {availablePage.total === 0 ? "0" : `${availableStart}-${availableEnd}`} of{" "}
+        {availablePage.total}
+      </span>
+      <Button
+        variant="ghost"
+        size="sm"
+        disabled={props.saving || !canPrev}
+        onClick={() => {
+          if (!availablePage) return;
+          props.onAvailablePageChange?.(
+            Math.max(0, availablePage.offset - availablePage.limit),
+          );
+        }}
+      >
+        Prev
+      </Button>
+      <Button
+        variant="ghost"
+        size="sm"
+        disabled={props.saving || !canNext}
+        onClick={() => {
+          if (!availablePage) return;
+          props.onAvailablePageChange?.(availablePage.offset + availablePage.limit);
+        }}
+      >
+        Next
+      </Button>
+    </div>
+  ) : null;
+
   return (
     <div className="space-y-4">
       <DndContext
@@ -117,6 +188,9 @@ export function ParticipantsPanel(props: {
           const next = structuredClone(props.data) as ParticipantLists;
 
           if (from === to) {
+            // Available is paginated, so reordering it doesn't make much sense (and can't be
+            // persisted safely without the full list). Disable same-list reordering there.
+            if (from === "available") return;
             const list = from === "active" ? next.active : next.available;
             const oldIndex = list.findIndex((p) => p.agentId === activeId);
             const newIndex = list.findIndex((p) => p.agentId === overId);
@@ -174,6 +248,10 @@ export function ParticipantsPanel(props: {
           onToggleExpanded={toggleExpanded}
           emptyHint="No available participants."
           saving={props.saving}
+          collapsible
+          collapsed={availableCollapsed}
+          onCollapsedChange={toggleAvailableCollapsed}
+          headerActions={availableHeaderActions}
         />
 
         <DragOverlay>
@@ -201,43 +279,70 @@ function ParticipantsCard(props: {
   emptyHint: string;
   saving: boolean;
   onClear?: () => void | Promise<void>;
+  headerActions?: React.ReactNode;
+  collapsible?: boolean;
+  collapsed?: boolean;
+  onCollapsedChange?: () => void;
 }) {
+  const collapsed = Boolean(props.collapsible && props.collapsed);
+
   return (
     <div className="rounded-xl border border-white/10 bg-white/5 p-4">
       <div className="flex items-start justify-between gap-3">
-        <div>
-          <h2 className="text-sm font-semibold">{props.title}</h2>
-          <p className="mt-1 text-xs text-white/60">{props.subtitle}</p>
+        {props.collapsible ? (
+          <button
+            type="button"
+            className="min-w-0 flex-1 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
+            aria-label={collapsed ? `Expand ${props.title}` : `Collapse ${props.title}`}
+            aria-expanded={!collapsed}
+            onClick={props.onCollapsedChange}
+          >
+            <div className="flex items-center gap-2">
+              <h2 className="text-sm font-semibold">{props.title}</h2>
+              <span className="text-xs text-white/60">{collapsed ? "▸" : "▾"}</span>
+            </div>
+            <p className="mt-1 text-xs text-white/60">{props.subtitle}</p>
+          </button>
+        ) : (
+          <div>
+            <h2 className="text-sm font-semibold">{props.title}</h2>
+            <p className="mt-1 text-xs text-white/60">{props.subtitle}</p>
+          </div>
+        )}
+        <div className="flex items-center gap-2">
+          {props.headerActions}
+          {props.onClear ? (
+            <Button variant="ghost" size="sm" disabled={props.saving} onClick={props.onClear}>
+              Clear
+            </Button>
+          ) : null}
         </div>
-        {props.onClear ? (
-          <Button variant="ghost" size="sm" disabled={props.saving} onClick={props.onClear}>
-            Clear
-          </Button>
-        ) : null}
       </div>
 
-      <div className="mt-3">
-        <SortableContext items={props.ids} strategy={verticalListSortingStrategy}>
-          <DroppableContainer id={props.containerId}>
-            {props.items.length ? (
-              <div className="space-y-2">
-                {props.items.map((p) => (
-                  <SortableParticipant
-                    key={p.agentId}
-                    participant={p}
-                    expanded={Boolean(props.expandedByAgentId[p.agentId])}
-                    onToggleExpanded={() => props.onToggleExpanded(p.agentId)}
-                  />
-                ))}
-              </div>
-            ) : (
-              <div className="rounded-lg border border-white/10 bg-black/20 p-3 text-xs text-white/50">
-                {props.emptyHint}
-              </div>
-            )}
-          </DroppableContainer>
-        </SortableContext>
-      </div>
+      {collapsed ? null : (
+        <div className="mt-3">
+          <SortableContext items={props.ids} strategy={verticalListSortingStrategy}>
+            <DroppableContainer id={props.containerId}>
+              {props.items.length ? (
+                <div className="space-y-2">
+                  {props.items.map((p) => (
+                    <SortableParticipant
+                      key={p.agentId}
+                      participant={p}
+                      expanded={Boolean(props.expandedByAgentId[p.agentId])}
+                      onToggleExpanded={() => props.onToggleExpanded(p.agentId)}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <div className="rounded-lg border border-white/10 bg-black/20 p-3 text-xs text-white/50">
+                  {props.emptyHint}
+                </div>
+              )}
+            </DroppableContainer>
+          </SortableContext>
+        </div>
+      )}
     </div>
   );
 }

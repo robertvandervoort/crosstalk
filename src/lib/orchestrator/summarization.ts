@@ -2,7 +2,7 @@ import type { Message } from "@prisma/client";
 
 import { prisma } from "@/lib/db";
 import { createAdapterForEndpoint } from "@/lib/providers";
-import type { ChatMessage } from "@/lib/providers/types";
+import type { ChatMessage, StreamChatParams } from "@/lib/providers/types";
 import { estimateTokensForText } from "@/lib/llm/context";
 import { getSystemEndpointSettings, getUserName } from "@/lib/repos/appSettings";
 import { getEndpointForUse } from "@/lib/repos/endpoints";
@@ -17,6 +17,7 @@ export type GenerateSummaryParams = {
   trigger: SummaryTrigger;
   signal?: AbortSignal;
   onDelta?: (delta: string) => void;
+  onReplace?: (content: string) => void;
   onDebugEvent?: (event: SummaryDebugEvent) => void;
   planOnly?: boolean;
 };
@@ -84,6 +85,16 @@ export type SummaryDebugEvent =
       outputChars: number;
     }
   | {
+      event: "chunk_retry_split";
+      conversationId: string;
+      upToMessageId: string;
+      chunkIndex: number;
+      chunkCount: number;
+      timedOutAfterMs: number;
+      newSubChunkCount: number;
+      newTokenLimit: number;
+    }
+  | {
       event: "done";
       conversationId: string;
       upToMessageId: string;
@@ -97,6 +108,64 @@ export type SummaryDebugEvent =
 // can become unstable with repeated very-long-context requests on some GPUs/drivers.
 const DEFAULT_CHUNK_TOKEN_LIMIT = 6_000;
 const MAX_SAFE_CHUNK_TOKEN_LIMIT = 12_000;
+const DEFAULT_CHUNK_TIMEOUT_MS = 90_000;
+
+class SummaryChunkTimeoutError extends Error {
+  timeoutMs: number;
+  constructor(timeoutMs: number) {
+    super(`Chunk timed out after ${Math.ceil(timeoutMs / 1000)}s`);
+    this.name = "SummaryChunkTimeoutError";
+    this.timeoutMs = timeoutMs;
+  }
+}
+
+async function runStreamChatToString(params: {
+  adapter: ReturnType<typeof createAdapterForEndpoint>;
+  request: StreamChatParams;
+  timeoutMs: number;
+  signal?: AbortSignal;
+  onDelta?: (delta: string) => void;
+}): Promise<string> {
+  const { adapter, request, timeoutMs, signal, onDelta } = params;
+
+  const ac = new AbortController();
+  let timedOut = false;
+
+  if (signal) {
+    if (signal.aborted) {
+      ac.abort(signal.reason ?? "aborted");
+    } else {
+      signal.addEventListener("abort", () => ac.abort(signal.reason ?? "aborted"), { once: true });
+    }
+  }
+
+  const timeout = Math.max(0, Math.floor(timeoutMs));
+  const t =
+    timeout > 0
+      ? setTimeout(() => {
+          timedOut = true;
+          try {
+            ac.abort("timeout");
+          } catch {
+            // ignore
+          }
+        }, timeout)
+      : null;
+
+  try {
+    let out = "";
+    for await (const delta of adapter.streamChat({ ...request, signal: ac.signal })) {
+      out += delta;
+      onDelta?.(delta);
+    }
+    return out;
+  } catch (err) {
+    if (timedOut) throw new SummaryChunkTimeoutError(timeout);
+    throw err;
+  } finally {
+    if (t) clearTimeout(t);
+  }
+}
 
 function computeMaxSummaryTokens(params: {
   minAgentContextWindowTokens: number | null;
@@ -172,8 +241,113 @@ function buildSummarySystemPrompt(maxOutputTokens: number): string {
     "- Preserve important numbers, equations, units, and definitions if present.",
     "- Include open questions and the most likely next steps.",
     "- Do not roleplay; do not invent facts not present in the transcript.",
+    "- Output format: GitHub-flavored Markdown (GFM).",
+    "- Do NOT output HTML tags (no `<table>`, `<p>`, etc).",
+    "- If you include a table, use Markdown pipe-table syntax with a header separator row.",
     `- Keep the summary concise and information-dense. Target <= ~${maxOutputTokens} tokens of output.`,
   ].join("\n");
+}
+
+function buildTitleSystemPrompt(): string {
+  return [
+    "You are a summarization utility for a multi-agent conversation.",
+    "Write EXACTLY ONE sentence that can be used as the chat title.",
+    "",
+    "Requirements:",
+    "- Output exactly one sentence (no more).",
+    "- No newlines.",
+    "- No surrounding quotes.",
+    "- Be specific; avoid generic filler like 'A conversation about...'.",
+    "- Do not invent facts not present in the transcript.",
+    "- Do NOT output HTML.",
+    "- Prefer <= 140 characters.",
+    "Return ONLY the sentence.",
+  ].join("\n");
+}
+
+function coerceSingleSentence(raw: string): string {
+  let s = String(raw ?? "").trim();
+  if (!s) return "";
+
+  // One line, normalized whitespace.
+  s = s.replace(/\r?\n+/g, " ").replace(/\s+/g, " ").trim();
+
+  // Strip common wrappers/prefixes.
+  s = s.replace(/^["'“”‘’`]+/, "").replace(/["'“”‘’`]+$/, "").trim();
+  s = s.replace(/^title\s*:\s*/i, "").replace(/^summary\s*:\s*/i, "").trim();
+  s = s.replace(/^[-*]\s+/, "").trim();
+  if (!s) return "";
+
+  const abbrevAtEnd = [
+    /\bvs\.$/i,
+    /\b(?:e\.g|i\.e)\.$/i,
+    /\b(?:mr|mrs|ms|dr|prof|sr|jr|st)\.$/i,
+  ];
+  const endsWithAbbrev = (t: string) => abbrevAtEnd.some((re) => re.test(t));
+
+  // If multiple sentences are present, keep only the first.
+  //
+  // We intentionally avoid splitting on common abbreviations like "vs." or "Dr." because those
+  // are frequent in titles and would truncate the sentence incorrectly.
+  const candidates: number[] = [];
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch !== "." && ch !== "!" && ch !== "?") continue;
+    const rest = s.slice(i + 1);
+    if (/^\s+[A-Z0-9]/.test(rest)) candidates.push(i);
+  }
+  for (const idx of candidates) {
+    const prefix = s.slice(0, idx + 1).trim();
+    const suffix = s.slice(idx + 1).trim();
+    if (!suffix) continue;
+    if (prefix.length < 12) continue;
+    if (endsWithAbbrev(prefix)) continue;
+    return prefix;
+  }
+
+  return s.trim();
+}
+
+export function normalizeSummaryMarkdown(raw: string): string {
+  let s = String(raw ?? "");
+  if (!s) return "";
+
+  // Repair a common model typo: `<br•` (missing closing '>') before bullets.
+  s = s.replace(/<br(?=\s*•)/gi, "<br>");
+
+  // Repair malformed table separator rows like `|-------||` that break GFM table parsing.
+  const lines = s.split(/\r?\n/);
+  const splitTableRow = (line: string): string[] => {
+    let t = line.trim();
+    if (t.startsWith("|")) t = t.slice(1);
+    if (t.endsWith("|")) t = t.slice(0, -1);
+    return t.split("|").map((c) => c.trim());
+  };
+  const isSeparatorRow = (line: string): boolean => {
+    const t = line.trim();
+    return t.includes("|") && t.includes("-") && /^[\s|:-]+$/.test(t);
+  };
+  const coerceSepCell = (cell: string): string => {
+    const c = cell.trim();
+    if (!c) return "---";
+    return /^:?-{3,}:?$/.test(c) ? c : "---";
+  };
+  for (let i = 0; i < lines.length - 1; i++) {
+    const header = lines[i]!;
+    const sep = lines[i + 1]!;
+    if (!header.includes("|") || !isSeparatorRow(sep)) continue;
+    const headerCells = splitTableRow(header);
+    if (headerCells.length < 2) continue;
+
+    const sepCells = splitTableRow(sep);
+    const fixed = Array.from({ length: headerCells.length }, (_, idx) =>
+      coerceSepCell(sepCells[idx] ?? ""),
+    );
+    lines[i + 1] = `|${fixed.join("|")}|`;
+  }
+  s = lines.join("\n");
+
+  return s;
 }
 
 function labelForAssistant(params: {
@@ -363,6 +537,7 @@ export async function generateConversationSummary({
   trigger,
   signal,
   onDelta,
+  onReplace,
   onDebugEvent,
   planOnly,
 }: GenerateSummaryParams): Promise<GenerateSummaryResult> {
@@ -392,7 +567,7 @@ export async function generateConversationSummary({
     conversationId,
     upToMessageId,
   });
-  if (existing) {
+  if (existing && !planOnly) {
     return {
       content: existing.content,
       systemEndpointId: systemSettings.endpointId,
@@ -563,77 +738,96 @@ export async function generateConversationSummary({
   }
 
   for (let i = 0; i < chunks.length; i++) {
-    const isLast = i === chunks.length - 1;
-    const transcriptChunk = chunks[i]!;
+    const originalIsLast = i === chunks.length - 1;
 
-    const userContent = [
-      runningSummary
-        ? `Previous summary:\n${runningSummary}`
-        : "Previous summary:\n(none)",
-      "",
-      "New transcript:\n" + transcriptChunk,
-      "",
-      "Write an updated summary that incorporates the new transcript. Return ONLY the summary text.",
-    ].join("\n");
+    let parts: Array<{ text: string; splitDepth: number }> = [{ text: chunks[i]!, splitDepth: 0 }];
+    while (parts.length) {
+      const part = parts.shift()!;
+      const isLast = originalIsLast && parts.length === 0;
+      const transcriptChunk = part.text;
 
-    const prompt: ChatMessage[] = [
-      { role: "system", content: buildSummarySystemPrompt(maxOutputTokens) },
-      { role: "user", content: userContent },
-    ];
+      const userContent = [
+        runningSummary ? `Previous summary:\n${runningSummary}` : "Previous summary:\n(none)",
+        "",
+        "New transcript:\n" + transcriptChunk,
+        "",
+        "Write an updated summary that incorporates the new transcript. Return ONLY the summary text.",
+      ].join("\n");
 
-    onDebugEvent?.({
-      event: "chunk_start",
-      conversationId,
-      upToMessageId,
-      chunkIndex: i,
-      chunkCount: chunks.length,
-      chunkChars: transcriptChunk.length,
-      chunkTokenEstimate: estimateTokensForText(transcriptChunk),
-      userPromptChars: userContent.length,
-      runningSummaryChars: runningSummary.length,
-      maxOutputTokens,
-      maxOutputTokensThisChunk: isLast ? maxOutputTokens : intermediateMaxOutputTokens,
-      systemModel: systemSettings.selectedModel,
-    });
+      const prompt: ChatMessage[] = [
+        { role: "system", content: buildSummarySystemPrompt(maxOutputTokens) },
+        { role: "user", content: userContent },
+      ];
 
-    let out = "";
-    const startedAt = Date.now();
-    if (isLast && onDelta) {
-      for await (const delta of adapter!.streamChat({
-        model: systemSettings.selectedModel,
-        messages: prompt,
-        temperature: 0.2,
-        maxTokens: maxOutputTokens,
-        signal,
-      })) {
-        out += delta;
-        onDelta(delta);
+      onDebugEvent?.({
+        event: "chunk_start",
+        conversationId,
+        upToMessageId,
+        chunkIndex: i,
+        chunkCount: chunks.length,
+        chunkChars: transcriptChunk.length,
+        chunkTokenEstimate: estimateTokensForText(transcriptChunk),
+        userPromptChars: userContent.length,
+        runningSummaryChars: runningSummary.length,
+        maxOutputTokens,
+        maxOutputTokensThisChunk: isLast ? maxOutputTokens : intermediateMaxOutputTokens,
+        systemModel: systemSettings.selectedModel,
+      });
+
+      const startedAt = Date.now();
+      let out = "";
+      try {
+        out = await runStreamChatToString({
+          adapter: adapter!,
+          request: {
+            model: systemSettings.selectedModel,
+            messages: prompt,
+            temperature: 0.2,
+            maxTokens: isLast ? maxOutputTokens : intermediateMaxOutputTokens,
+          },
+          timeoutMs: DEFAULT_CHUNK_TIMEOUT_MS,
+          signal,
+          onDelta: isLast && onDelta ? onDelta : undefined,
+        });
+      } catch (err) {
+        if (err instanceof SummaryChunkTimeoutError && part.splitDepth < 2) {
+          const nextLimit = Math.max(800, Math.floor(chunkTokenLimit * 0.5));
+          const sub = chunkTranscriptLines(transcriptChunk.split("\n"), nextLimit);
+          if (sub.length > 1) {
+            onDebugEvent?.({
+              event: "chunk_retry_split",
+              conversationId,
+              upToMessageId,
+              chunkIndex: i,
+              chunkCount: chunks.length,
+              timedOutAfterMs: err.timeoutMs,
+              newSubChunkCount: sub.length,
+              newTokenLimit: nextLimit,
+            });
+            parts = sub.map((t) => ({ text: t, splitDepth: part.splitDepth + 1 })).concat(parts);
+            continue;
+          }
+        }
+        throw err;
       }
-    } else {
-      for await (const delta of adapter!.streamChat({
-        model: systemSettings.selectedModel,
-        messages: prompt,
-        temperature: 0.2,
-        maxTokens: intermediateMaxOutputTokens,
-        signal,
-      })) {
-        out += delta;
-      }
+
+      const nextRaw = out.trim();
+      if (!nextRaw) throw new Error("Summary model returned empty output");
+      const next = normalizeSummaryMarkdown(nextRaw).trim();
+      if (!next) throw new Error("Summary normalization produced empty output");
+      runningSummary = next;
+      onReplace?.(runningSummary);
+
+      onDebugEvent?.({
+        event: "chunk_end",
+        conversationId,
+        upToMessageId,
+        chunkIndex: i,
+        chunkCount: chunks.length,
+        tookMs: Date.now() - startedAt,
+        outputChars: next.length,
+      });
     }
-
-    const next = out.trim();
-    if (!next) throw new Error("Summary model returned empty output");
-    runningSummary = next;
-
-    onDebugEvent?.({
-      event: "chunk_end",
-      conversationId,
-      upToMessageId,
-      chunkIndex: i,
-      chunkCount: chunks.length,
-      tookMs: Date.now() - startedAt,
-      outputChars: next.length,
-    });
   }
 
   onDebugEvent?.({
@@ -650,6 +844,140 @@ export async function generateConversationSummary({
     systemModel: systemSettings.selectedModel,
     usedPreviousSummary,
     previousSummaryId,
+  };
+}
+
+export async function generateConversationTitleFromFirstRound(params: {
+  conversationId: string;
+  signal?: AbortSignal;
+}): Promise<{ title: string; systemEndpointId: string; systemModel: string } | null> {
+  const { conversationId, signal } = params;
+
+  const systemSettings = await getSystemEndpointSettings();
+  if (!systemSettings.endpointId || !systemSettings.selectedModel) {
+    throw new Error("System Endpoint is not configured (endpoint and model required)");
+  }
+
+  const { endpoint, apiKey } = await getEndpointForUse(systemSettings.endpointId);
+  const adapter = createAdapterForEndpoint({ endpoint, apiKey });
+
+  // Load early transcript; the first round is always within a small prefix (bounded by active agent count).
+  const msgs = await prisma.message.findMany({
+    where: { conversationId, role: { in: ["USER", "ASSISTANT"] } },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    take: 200,
+    select: { id: true, role: true, content: true, agentId: true, roundIndex: true },
+  });
+  if (msgs.length === 0) return null;
+
+  const effectiveRounds = computeEffectiveRoundIndexes(msgs);
+  const firstRound = effectiveRounds.length ? Math.min(...effectiveRounds) : 0;
+
+  let end = msgs.length;
+  for (let i = 0; i < msgs.length; i++) {
+    if (effectiveRounds[i] !== firstRound) {
+      end = i;
+      break;
+    }
+  }
+  const firstRoundMessages = msgs.slice(0, end);
+  if (firstRoundMessages.length === 0) return null;
+
+  const [userNameRaw, allAgents] = await Promise.all([
+    getUserName(),
+    prisma.agent.findMany({ select: { id: true, name: true } }),
+  ]);
+  const userName = String(userNameRaw || "").trim() || "You";
+  const agentNameById = Object.fromEntries(
+    allAgents.map((a) => [a.id, String(a.name || "").trim() || "AI"]),
+  ) as Record<string, string>;
+
+  const items = buildTranscriptItems({
+    messages: firstRoundMessages,
+    userName,
+    agentNameById,
+  });
+  const transcript = items.map((it) => it.line).join("\n").trim();
+  if (!transcript) return null;
+
+  const prompt: ChatMessage[] = [
+    { role: "system", content: buildTitleSystemPrompt() },
+    {
+      role: "user",
+      content: ["First-round transcript:", transcript].join("\n"),
+    },
+  ];
+
+  let out = "";
+  for await (const delta of adapter.streamChat({
+    model: systemSettings.selectedModel,
+    messages: prompt,
+    temperature: 0.2,
+    maxTokens: 96,
+    signal,
+  })) {
+    out += delta;
+  }
+
+  const title = coerceSingleSentence(out);
+  if (!title) throw new Error("Title model returned empty output");
+  return {
+    title,
+    systemEndpointId: systemSettings.endpointId,
+    systemModel: systemSettings.selectedModel,
+  };
+}
+
+export async function rewriteSummaryToMarkdown(params: {
+  text: string;
+  signal?: AbortSignal;
+}): Promise<{ content: string; systemEndpointId: string; systemModel: string }> {
+  const systemSettings = await getSystemEndpointSettings();
+  if (!systemSettings.endpointId || !systemSettings.selectedModel) {
+    throw new Error("System Endpoint is not configured (endpoint and model required)");
+  }
+
+  const { endpoint, apiKey } = await getEndpointForUse(systemSettings.endpointId);
+  const adapter = createAdapterForEndpoint({ endpoint, apiKey });
+
+  const input = String(params.text ?? "").trim();
+  if (!input) throw new Error("No text to rewrite");
+
+  const prompt: ChatMessage[] = [
+    {
+      role: "system",
+      content: [
+        "You are a formatting utility.",
+        "Rewrite the input as GitHub-flavored Markdown (GFM).",
+        "",
+        "Requirements:",
+        "- Do NOT output HTML tags.",
+        "- Preserve meaning and structure.",
+        "- If the input contains an HTML table, convert it to a Markdown pipe table with a header separator row.",
+        "- Return ONLY the Markdown text.",
+      ].join("\n"),
+    },
+    { role: "user", content: input },
+  ];
+
+  const out = await runStreamChatToString({
+    adapter,
+    request: {
+      model: systemSettings.selectedModel,
+      messages: prompt,
+      temperature: 0,
+      maxTokens: 2048,
+    },
+    timeoutMs: DEFAULT_CHUNK_TIMEOUT_MS,
+    signal: params.signal,
+  });
+
+  const content = normalizeSummaryMarkdown(out.trim()).trim();
+  if (!content) throw new Error("Rewrite model returned empty output");
+  return {
+    content,
+    systemEndpointId: systemSettings.endpointId,
+    systemModel: systemSettings.selectedModel,
   };
 }
 

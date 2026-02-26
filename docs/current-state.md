@@ -178,7 +178,7 @@ If configured in Settings > Autopilot, the chat client reacts to `autopilot_stop
 
 Reference: `src/app/**`
 
-- UI theme follows `prefers-color-scheme` (no in-app toggle). `src/app/globals.css` sets `color-scheme` accordingly so native form controls (notably `<select>` menus) render correctly in dark mode on Windows Chrome.
+- UI theme follows `prefers-color-scheme` (no in-app toggle). `src/app/global.css` sets `color-scheme` accordingly so native form controls (notably `<select>` menus) render correctly in dark mode on Windows Chrome.
 - System Endpoint setup requires a valid Base URL before **Connect** becomes enabled; Connect is positioned between the Base URL/API key inputs and the model selector to keep the flow obvious.
 - Agent endpoint creation likewise keeps **Connect** disabled until Base URL validation passes (where applicable), and presents Connect as a centered call-to-action between the connection inputs and the status box.
 

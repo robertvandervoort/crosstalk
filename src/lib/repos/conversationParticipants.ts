@@ -22,149 +22,197 @@ export type ConversationParticipantView = {
   };
 };
 
+export type AvailableParticipantsPage = {
+  offset: number;
+  limit: number;
+  total: number;
+  hasMore: boolean;
+};
+
+export type ConversationParticipantsResult = {
+  active: ConversationParticipantView[];
+  available: ConversationParticipantView[];
+  availablePage: AvailableParticipantsPage;
+};
+
 function normalizeAgentName(agent: any): string {
   const name = String(agent?.name || "").trim();
   return name || "AI";
 }
 
-export async function getConversationParticipants(conversationId: string): Promise<{
-  active: ConversationParticipantView[];
-  available: ConversationParticipantView[];
-}> {
-  // Only consider enabled agents (and enabled endpoints) as candidates.
-  const agents = await prisma.agent.findMany({
-    where: {
-      enabled: true,
-      endpoint: { enabled: true },
+function clampInt(
+  value: unknown,
+  opts: { min: number; max: number; fallback: number },
+): number {
+  const n = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(n)) return opts.fallback;
+  return Math.max(opts.min, Math.min(opts.max, Math.trunc(n)));
+}
+
+function clampOffset(offset: number, total: number, limit: number): number {
+  if (total <= 0) return 0;
+  if (limit <= 0) return 0;
+  const max = Math.floor((total - 1) / limit) * limit;
+  return Math.max(0, Math.min(offset, max));
+}
+
+function toViewFromAgent(params: {
+  agent: any;
+  active: boolean;
+  sortOrder: number;
+}): ConversationParticipantView {
+  const a = params.agent;
+  return {
+    agentId: String(a.id),
+    active: Boolean(params.active),
+    sortOrder: Number(params.sortOrder ?? 0),
+    agent: {
+      id: String(a.id),
+      name: normalizeAgentName(a),
+      characterDescription: String(a.characterDescription || ""),
+      selectedModel: a.selectedModel ?? null,
+      contextWindowTokens:
+        typeof a.contextWindowTokens === "number" && Number.isFinite(a.contextWindowTokens)
+          ? a.contextWindowTokens
+          : null,
+      temperature:
+        typeof a.temperature === "number" && Number.isFinite(a.temperature) ? a.temperature : null,
+      maxResponseTokens:
+        typeof a.maxResponseTokens === "number" && Number.isFinite(a.maxResponseTokens)
+          ? a.maxResponseTokens
+          : null,
+      enabled: Boolean(a.enabled),
+      endpoint: {
+        id: String(a.endpoint?.id ?? ""),
+        name: String(a.endpoint?.name ?? ""),
+        providerType: String(a.endpoint?.providerType ?? ""),
+        enabled: Boolean(a.endpoint?.enabled),
+      },
     },
-    include: { endpoint: true },
+  };
+}
+
+export async function getConversationParticipants(
+  conversationId: string,
+  opts?: {
+    includeAvailable?: boolean;
+    available?: { limit?: number; offset?: number };
+  },
+): Promise<ConversationParticipantsResult> {
+  const includeAvailable = Boolean(opts?.includeAvailable);
+
+  const activeRows = await prisma.conversationParticipant.findMany({
+    where: {
+      conversationId,
+      active: true,
+      agent: { enabled: true, endpoint: { enabled: true } },
+    },
+    include: { agent: { include: { endpoint: true } } },
     orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
   });
 
-  const existing = await prisma.conversationParticipant.findMany({
-    where: { conversationId },
-  });
-  const existingByAgentId = new Map(existing.map((p) => [p.agentId, p]));
+  const active: ConversationParticipantView[] = activeRows.map((p: any) =>
+    toViewFromAgent({
+      agent: p.agent,
+      active: true,
+      sortOrder: p.sortOrder,
+    }),
+  );
 
-  // Create missing participants as AVAILABLE by default.
-  const inactiveMax =
-    existing
-      .filter((p) => !p.active)
-      .reduce((m, p) => Math.max(m, p.sortOrder), -1) ?? -1;
-
-  const creates: Array<{
-    conversationId: string;
-    agentId: string;
-    active: boolean;
-    sortOrder: number;
-  }> = [];
-  let nextInactive = inactiveMax + 1;
-
-  for (const a of agents as any[]) {
-    if (!existingByAgentId.has(a.id)) {
-      creates.push({
-        conversationId,
-        agentId: a.id,
-        active: false,
-        sortOrder: nextInactive++,
-      });
-    }
+  if (!includeAvailable) {
+    return {
+      active,
+      available: [],
+      availablePage: { offset: 0, limit: 0, total: 0, hasMore: false },
+    };
   }
 
-  if (creates.length) {
-    await prisma.conversationParticipant.createMany({
-      data: creates,
-    });
-  }
-
-  const participants = await prisma.conversationParticipant.findMany({
-    where: {
-      conversationId,
-      agentId: { in: agents.map((a) => a.id) },
-    },
-    orderBy: [{ active: "desc" }, { sortOrder: "asc" }, { createdAt: "asc" }],
-    include: { agent: { include: { endpoint: true } } },
+  const limit = clampInt(opts?.available?.limit, { min: 1, max: 50, fallback: 5 });
+  const requestedOffset = clampInt(opts?.available?.offset, {
+    min: 0,
+    max: Number.MAX_SAFE_INTEGER,
+    fallback: 0,
   });
 
-  const mapped: ConversationParticipantView[] = participants.map((p: any) => ({
-    agentId: p.agentId,
-    active: p.active,
-    sortOrder: p.sortOrder,
-    agent: {
-      id: p.agent.id,
-      name: normalizeAgentName(p.agent),
-      characterDescription: String(p.agent.characterDescription || ""),
-      selectedModel: p.agent.selectedModel,
-      contextWindowTokens:
-        typeof p.agent.contextWindowTokens === "number" ? p.agent.contextWindowTokens : null,
-      temperature: typeof p.agent.temperature === "number" ? p.agent.temperature : null,
-      maxResponseTokens:
-        typeof p.agent.maxResponseTokens === "number" ? p.agent.maxResponseTokens : null,
-      enabled: Boolean(p.agent.enabled),
-      endpoint: {
-        id: p.agent.endpoint.id,
-        name: p.agent.endpoint.name,
-        providerType: String(p.agent.endpoint.providerType),
-        enabled: Boolean(p.agent.endpoint.enabled),
-      },
+  const activeAgentIds = activeRows.map((p: any) => String(p.agentId));
+  const whereAvailable = {
+    enabled: true,
+    endpoint: { enabled: true },
+    ...(activeAgentIds.length ? { id: { notIn: activeAgentIds } } : {}),
+  } as const;
+
+  const total = await prisma.agent.count({ where: whereAvailable as any });
+  const offset = clampOffset(requestedOffset, total, limit);
+
+  const availableAgents = await prisma.agent.findMany({
+    where: whereAvailable as any,
+    include: { endpoint: true },
+    orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
+    skip: offset,
+    take: limit,
+  });
+
+  const available: ConversationParticipantView[] = availableAgents.map((a: any) =>
+    toViewFromAgent({
+      agent: a,
+      active: false,
+      sortOrder: a.sortOrder ?? 0,
+    }),
+  );
+
+  return {
+    active,
+    available,
+    availablePage: {
+      offset,
+      limit,
+      total,
+      hasMore: offset + available.length < total,
     },
-  }));
-
-  const active = mapped
-    .filter((p) => p.active)
-    .sort((a, b) => a.sortOrder - b.sortOrder);
-  const available = mapped
-    .filter((p) => !p.active)
-    .sort((a, b) => a.sortOrder - b.sortOrder);
-
-  return { active, available };
+  };
 }
 
 export async function setConversationParticipants(params: {
   conversationId: string;
   activeAgentIds: string[];
-  availableAgentIds: string[];
 }) {
-  const { conversationId, activeAgentIds, availableAgentIds } = params;
+  const { conversationId } = params;
 
-  const uniqueActive = Array.from(new Set(activeAgentIds));
-  const uniqueAvailable = Array.from(new Set(availableAgentIds)).filter(
-    (id) => !uniqueActive.includes(id),
+  const uniqueActive = Array.from(
+    new Set((params.activeAgentIds ?? []).map((id) => String(id).trim()).filter(Boolean)),
   );
 
-  const allIds = [...uniqueActive, ...uniqueAvailable];
+  // Validate agent IDs to avoid foreign key errors on bad input.
+  const existingAgents = uniqueActive.length
+    ? await prisma.agent.findMany({
+        where: { id: { in: uniqueActive } },
+        select: { id: true },
+      })
+    : [];
+  const existingSet = new Set(existingAgents.map((a) => String(a.id)));
+  const activeAgentIds = uniqueActive.filter((id) => existingSet.has(id));
 
-  // Ensure rows exist (in case callers send new ids).
-  const existing = await prisma.conversationParticipant.findMany({
-    where: { conversationId, agentId: { in: allIds } },
-  });
-  const existingSet = new Set(existing.map((p) => p.agentId));
-  const missing = allIds.filter((id) => !existingSet.has(id));
-  if (missing.length) {
-    await prisma.conversationParticipant.createMany({
-      data: missing.map((agentId, idx) => ({
+  await prisma.$transaction(async (tx) => {
+    // Deactivate any currently-active participants not in the new list.
+    await tx.conversationParticipant.updateMany({
+      where: {
         conversationId,
-        agentId,
-        active: false,
-        sortOrder: idx,
-      })),
+        active: true,
+        ...(activeAgentIds.length ? { agentId: { notIn: activeAgentIds } } : {}),
+      },
+      data: { active: false },
     });
-  }
 
-  await prisma.$transaction([
-    ...uniqueActive.map((agentId, idx) =>
-      prisma.conversationParticipant.update({
+    // Upsert active participants in their new order.
+    for (let idx = 0; idx < activeAgentIds.length; idx++) {
+      const agentId = activeAgentIds[idx]!;
+      await tx.conversationParticipant.upsert({
         where: { conversationId_agentId: { conversationId, agentId } },
-        data: { active: true, sortOrder: idx },
-      }),
-    ),
-    ...uniqueAvailable.map((agentId, idx) =>
-      prisma.conversationParticipant.update({
-        where: { conversationId_agentId: { conversationId, agentId } },
-        data: { active: false, sortOrder: idx },
-      }),
-    ),
-  ]);
+        create: { conversationId, agentId, active: true, sortOrder: idx },
+        update: { active: true, sortOrder: idx },
+      });
+    }
+  });
 }
 
 

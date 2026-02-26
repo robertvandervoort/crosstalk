@@ -30,7 +30,8 @@ export async function GET(
 
   const messages = await prisma.message.findMany({
     where: { conversationId },
-    orderBy: { createdAt: "asc" },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    include: { agent: { select: { name: true } } },
   });
 
   return Response.json({ messages });

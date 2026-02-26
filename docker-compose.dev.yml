@@ -14,6 +14,10 @@ services:
       # Reliable file watching with bind mounts on macOS/Windows Docker Desktop.
       WATCHPACK_POLLING: "true"
       CHOKIDAR_USEPOLLING: "true"
+      # Optional: enable summarizer debug logs + plan-only output details.
+      CROSSTALK_SUMMARY_DEBUG: ${CROSSTALK_SUMMARY_DEBUG:-0}
+      # Optional: client-side debug ingest endpoint (e.g. /api/debug/ingest/<id>).
+      NEXT_PUBLIC_SUMMARY_DEBUG_INGEST_URL: ${NEXT_PUBLIC_SUMMARY_DEBUG_INGEST_URL:-}
     volumes:
       - .:/app
       - /app/node_modules
