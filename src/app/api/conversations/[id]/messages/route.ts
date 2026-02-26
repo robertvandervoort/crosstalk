@@ -187,6 +187,8 @@ export async function POST(
           responseGuidelinesBlock,
           stopToolEnabled: false,
           stopToolInstructions: "",
+          mcpToolEnabled: false,
+          mcpToolInstructions: "",
         });
 
         const trimmed = trimMessagesToContextWindow({

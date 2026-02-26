@@ -1,6 +1,8 @@
 import type { Message as DbMessage } from "@prisma/client";
+import { randomUUID } from "node:crypto";
 
 import { prisma } from "@/lib/db";
+import { decryptSecret } from "@/lib/crypto/secrets";
 import { activeRuns } from "@/lib/orchestrator/activeRuns";
 import { buildProviderMessagesForAgentTurn } from "@/lib/orchestrator/prompting";
 import {
@@ -24,6 +26,14 @@ import { getEndpointForUse } from "@/lib/repos/endpoints";
 import { getConversationParticipants } from "@/lib/repos/conversationParticipants";
 import { createAdapterForEndpoint } from "@/lib/providers";
 import { trimMessagesToContextWindow } from "@/lib/llm/context";
+import { buildMcpConnectConfigFromDb, callMcpTool } from "@/lib/mcp/client";
+import {
+  buildMcpToolsSystemPrompt,
+  extractMcpToolCall,
+  formatMcpCallResultContent,
+  redactForDisplay,
+  safeJsonStringify,
+} from "@/lib/mcp/toolCalling";
 
 export const runtime = "nodejs";
 
@@ -43,6 +53,8 @@ If autopilot is enabled and you believe the conversation is complete, you may st
 {"crosstalk_tool":"stop_autopilot","message":"<short reason>"}
 That JSON line must be the last line. Do not wrap it in backticks.
 `.trim();
+
+const MAX_MCP_TOOL_CALLS_PER_AGENT_TURN = 8;
 
 function extractStopAutopilotToolCall(output: string): {
   cleaned: string;
@@ -64,6 +76,15 @@ function extractStopAutopilotToolCall(output: string): {
   } catch {
     return { cleaned: output, toolCall: null };
   }
+}
+
+function decryptAuthSecretFromServerRow(server: any): string | null {
+  if (!server?.authCiphertext || !server?.authNonce || !server?.authTag) return null;
+  return decryptSecret({
+    ciphertext: server.authCiphertext,
+    nonce: server.authNonce,
+    authTag: server.authTag,
+  });
 }
 
 function sseEncode(event: string, data: unknown): Uint8Array {
@@ -148,7 +169,13 @@ export async function POST(
         const enabledAgents = await prisma.agent.findMany({
           where: { enabled: true, endpoint: { enabled: true } },
           orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
-          include: { endpoint: true },
+          include: {
+            endpoint: true,
+            mcpServers: {
+              where: { enabled: true, mcpServer: { enabled: true } },
+              include: { mcpServer: true, tools: true },
+            },
+          },
         });
 
         if (enabledAgents.length === 0) {
@@ -169,7 +196,13 @@ export async function POST(
             ? await (async () => {
                 const rows = await prisma.agent.findMany({
                   where: { id: { in: activeAgentIds }, enabled: true, endpoint: { enabled: true } },
-                  include: { endpoint: true },
+                  include: {
+                    endpoint: true,
+                    mcpServers: {
+                      where: { enabled: true, mcpServer: { enabled: true } },
+                      include: { mcpServer: true, tools: true },
+                    },
+                  },
                 });
                 const byId = new Map(rows.map((a) => [a.id, a]));
                 return activeAgentIds
@@ -454,55 +487,150 @@ export async function POST(
               const idx = historyMessages.findIndex((m) => m.id === latestSummary!.upToMessageId);
               if (idx >= 0) slicedHistory = historyMessages.slice(idx + 1);
             }
-            const built = buildProviderMessagesForAgentTurn({
-              historyMessages: slicedHistory,
-              agentNameById,
-              userName,
-              agentName,
-              scenarioText,
-              aboutMeBlock,
-              memorySummaryBlock,
-              agentPrompt,
-              responseGuidelinesBlock,
-              stopToolEnabled,
-              stopToolInstructions: STOP_AUTOPILOT_TOOL_INSTRUCTIONS,
-            });
-            const trimmed = trimMessagesToContextWindow({
-              messages: built.messages,
-              contextWindowTokens: agent.contextWindowTokens,
-            });
+            let promptHistory = slicedHistory.slice();
 
-            send("agent_started", {
-              agentId: agent.id,
-              agentName,
-              model: agent.selectedModel,
-              estimatedInputTokens: trimmed.estimatedInputTokens,
-              trimmed: trimmed.wasTrimmed,
-            });
+            // MCP allowlist (per agent)
+            const mcpAllowedServersById = new Map<
+              string,
+              { server: any; serverName: string; allowedToolNames: Set<string> }
+            >();
+            const mcpAllowedForPrompt: Array<{
+              serverId: string;
+              serverName: string;
+              transport: string;
+              locationLabel: string;
+              tools: Array<{ name: string; description?: string; inputSchema?: unknown }>;
+            }> = [];
 
-            let output = "";
-            try {
-              const agentMaxTokensRaw =
-                typeof agent.maxResponseTokens === "number" ? agent.maxResponseTokens : undefined;
-              const maxTokens =
-                safeAgentOutputTokensCap !== null
-                  ? agentMaxTokensRaw === undefined
-                    ? safeAgentOutputTokensCap
-                    : Math.min(agentMaxTokensRaw, safeAgentOutputTokensCap)
-                  : agentMaxTokensRaw;
-              for await (const delta of adapter.streamChat({
-                model: agent.selectedModel,
-                messages: trimmed.messages,
-                temperature:
-                  typeof agent.temperature === "number" ? agent.temperature : undefined,
-                maxTokens,
-                signal: abortController.signal,
-              })) {
-                if (abortController.signal.aborted) break;
-                output += delta;
-                send("agent_delta", { agentId: agent.id, delta });
+            for (const link of (agent as any).mcpServers ?? []) {
+              const server = (link as any)?.mcpServer;
+              if (!server || !server.enabled) continue;
+
+              const serverId = String(server.id || "").trim();
+              if (!serverId) continue;
+
+              const serverName = String(server.name || "").trim() || serverId;
+              const selectedToolNames: string[] = Array.isArray((link as any)?.tools)
+                ? (link as any).tools
+                    .map((t: any) => String(t?.toolName ?? "").trim())
+                    .filter(Boolean)
+                : [];
+              const allowedToolNames = new Set<string>(selectedToolNames);
+
+              mcpAllowedServersById.set(serverId, { server, serverName, allowedToolNames });
+
+              const cachedTools: any[] = Array.isArray(server.toolsJson) ? server.toolsJson : [];
+              const cachedByName = new Map<string, any>();
+              for (const t of cachedTools) {
+                const name = typeof t?.name === "string" ? t.name.trim() : "";
+                if (name) cachedByName.set(name, t);
               }
-            } catch (err) {
+
+              const toolsForPrompt = selectedToolNames
+                .slice()
+                .sort((a, b) => a.localeCompare(b))
+                .map((name) => {
+                  const cached = cachedByName.get(name);
+                  return {
+                    name,
+                    description: typeof cached?.description === "string" ? cached.description : undefined,
+                    inputSchema: cached?.inputSchema ?? undefined,
+                  };
+                });
+
+              const locationLabel =
+                server.transport === "HTTP"
+                  ? String(server.baseUrl || "").trim() || "(no baseUrl)"
+                  : `command: ${String(server.command || "").trim() || "(unset)"}`;
+
+              mcpAllowedForPrompt.push({
+                serverId,
+                serverName,
+                transport: String(server.transport || "HTTP"),
+                locationLabel,
+                tools: toolsForPrompt,
+              });
+            }
+
+            mcpAllowedForPrompt.sort(
+              (a, b) => a.serverName.localeCompare(b.serverName) || a.serverId.localeCompare(b.serverId),
+            );
+            const mcpToolEnabled = mcpAllowedForPrompt.some((s) => s.tools.length > 0);
+            const mcpToolInstructions = mcpToolEnabled
+              ? buildMcpToolsSystemPrompt({ allowed: mcpAllowedForPrompt })
+              : "";
+
+            let mcpToolCallsUsed = 0;
+            let mcpToolEnabledForLoop = mcpToolEnabled;
+            let mcpToolInstructionsForLoop = mcpToolInstructions;
+
+            while (true) {
+              const built = buildProviderMessagesForAgentTurn({
+                historyMessages: promptHistory,
+                agentNameById,
+                userName,
+                agentName,
+                scenarioText,
+                aboutMeBlock,
+                memorySummaryBlock,
+                agentPrompt,
+                responseGuidelinesBlock,
+                stopToolEnabled,
+                stopToolInstructions: STOP_AUTOPILOT_TOOL_INSTRUCTIONS,
+                mcpToolEnabled: mcpToolEnabledForLoop,
+                mcpToolInstructions: mcpToolInstructionsForLoop,
+              });
+              const trimmed = trimMessagesToContextWindow({
+                messages: built.messages,
+                contextWindowTokens: agent.contextWindowTokens,
+              });
+
+              send("agent_started", {
+                agentId: agent.id,
+                agentName,
+                model: agent.selectedModel,
+                estimatedInputTokens: trimmed.estimatedInputTokens,
+                trimmed: trimmed.wasTrimmed,
+              });
+
+              let output = "";
+              try {
+                const agentMaxTokensRaw =
+                  typeof agent.maxResponseTokens === "number" ? agent.maxResponseTokens : undefined;
+                const maxTokens =
+                  safeAgentOutputTokensCap !== null
+                    ? agentMaxTokensRaw === undefined
+                      ? safeAgentOutputTokensCap
+                      : Math.min(agentMaxTokensRaw, safeAgentOutputTokensCap)
+                    : agentMaxTokensRaw;
+                for await (const delta of adapter.streamChat({
+                  model: agent.selectedModel,
+                  messages: trimmed.messages,
+                  temperature:
+                    typeof agent.temperature === "number" ? agent.temperature : undefined,
+                  maxTokens,
+                  signal: abortController.signal,
+                })) {
+                  if (abortController.signal.aborted) break;
+                  output += delta;
+                  send("agent_delta", { agentId: agent.id, delta });
+                }
+              } catch (err) {
+                if (abortController.signal.aborted) {
+                  // Discard partial output per requirements.
+                  send("stopped", {});
+                  await prisma.run.update({
+                    where: { id: turnRun.id },
+                    data: { status: "STOPPED", finishedAt: new Date() },
+                  });
+                  return;
+                }
+                const message =
+                  err instanceof Error ? err.message : "Unknown provider error";
+                send("agent_error", { agentId: agent.id, message });
+                break;
+              }
+
               if (abortController.signal.aborted) {
                 // Discard partial output per requirements.
                 send("stopped", {});
@@ -512,32 +640,176 @@ export async function POST(
                 });
                 return;
               }
-              const message =
-                err instanceof Error ? err.message : "Unknown provider error";
-              send("agent_error", { agentId: agent.id, message });
-              continue;
-            }
 
-            if (abortController.signal.aborted) {
-              // Discard partial output per requirements.
-              send("stopped", {});
-              await prisma.run.update({
-                where: { id: turnRun.id },
-                data: { status: "STOPPED", finishedAt: new Date() },
+              if (mcpToolEnabledForLoop) {
+                const extractedMcp = extractMcpToolCall(output);
+                if (extractedMcp.toolCall) {
+                  // Replace the model's tool-call output with a first-class tool message.
+                  send("agent_discard", { agentId: agent.id });
+
+                  const call = extractedMcp.toolCall;
+                  const toolCallId = randomUUID();
+                  const entry = mcpAllowedServersById.get(call.serverId);
+                  const serverName = entry?.serverName ?? "Unknown server";
+
+                  send("tool_started", {
+                    toolCallId,
+                    agentId: agent.id,
+                    agentName,
+                    serverId: call.serverId,
+                    serverName,
+                    toolName: call.toolName,
+                  });
+
+                  mcpToolCallsUsed += 1;
+                  let ok = false;
+                  let toolMessage = "";
+
+                  if (mcpToolCallsUsed > MAX_MCP_TOOL_CALLS_PER_AGENT_TURN) {
+                    toolMessage = `Tool call rejected: too many tool calls in one turn (max ${MAX_MCP_TOOL_CALLS_PER_AGENT_TURN}).`;
+                    mcpToolEnabledForLoop = false;
+                    mcpToolInstructionsForLoop = "";
+                  } else if (!entry) {
+                    toolMessage = `Tool call rejected: unknown serverId "${call.serverId}".`;
+                  } else if (!entry.allowedToolNames.has(call.toolName)) {
+                    toolMessage = `Tool call rejected: tool "${call.toolName}" is not allowed for this agent on server "${entry.serverName}".`;
+                  } else {
+                    const server = entry.server;
+                    const authSecret = decryptAuthSecretFromServerRow(server);
+                    try {
+                      const connect = buildMcpConnectConfigFromDb({
+                        transport: server.transport,
+                        baseUrl: server.baseUrl ?? null,
+                        command: server.command ?? null,
+                        args: server.argsJson,
+                        authType: server.authType,
+                        headerName: server.headerName ?? null,
+                        authSecret,
+                      });
+                      const toolResult = await callMcpTool({
+                        connect,
+                        name: call.toolName,
+                        arguments: call.arguments,
+                        timeoutMs:
+                          typeof server.timeoutMs === "number" && server.timeoutMs > 0
+                            ? server.timeoutMs
+                            : undefined,
+                      });
+                      ok = true;
+
+                      const argsText = safeJsonStringify(redactForDisplay(call.arguments), 8000);
+                      const resultText = formatMcpCallResultContent(toolResult, 20000);
+                      toolMessage = [
+                        `**Tool call**`,
+                        `- Agent: ${agentName} (${agent.id})`,
+                        `- Server: ${entry.serverName} (${call.serverId})`,
+                        `- Tool: \`${call.toolName}\``,
+                        ``,
+                        `**Arguments**`,
+                        "```json",
+                        argsText,
+                        "```",
+                        ``,
+                        `**Result**`,
+                        resultText,
+                      ].join("\n");
+                    } catch (err) {
+                      ok = false;
+                      const errorMessage = err instanceof Error ? err.message : "Tool call failed";
+                      const argsText = safeJsonStringify(redactForDisplay(call.arguments), 8000);
+                      toolMessage = [
+                        `**Tool call**`,
+                        `- Agent: ${agentName} (${agent.id})`,
+                        `- Server: ${entry.serverName} (${call.serverId})`,
+                        `- Tool: \`${call.toolName}\``,
+                        ``,
+                        `**Arguments**`,
+                        "```json",
+                        argsText,
+                        "```",
+                        ``,
+                        `**Error**`,
+                        errorMessage,
+                      ].join("\n");
+                    }
+                  }
+
+                  const toolMsg = await prisma.message.create({
+                    data: {
+                      conversationId,
+                      role: "TOOL",
+                      agentId: agent.id,
+                      content: toolMessage,
+                      roundIndex: currentRoundIndex,
+                    },
+                  });
+                  // Keep conversation list ordering accurate.
+                  await prisma.conversation.update({
+                    where: { id: conversationId },
+                    data: { updatedAt: new Date() },
+                  });
+                  historyMessages.push(toolMsg);
+                  promptHistory.push(toolMsg);
+
+                  send("tool_finished", {
+                    toolCallId,
+                    agentId: agent.id,
+                    ok,
+                    messageId: toolMsg.id,
+                    content: toolMsg.content,
+                    createdAt: toolMsg.createdAt,
+                  });
+                  continue;
+                }
+              }
+
+              let toolCall: null | { message: string } = null;
+              if (stopToolEnabled) {
+                const extracted = extractStopAutopilotToolCall(output);
+                output = extracted.cleaned;
+                toolCall = extracted.toolCall;
+              }
+
+              const finalText = output.trim();
+              if (!finalText) {
+                send("agent_finished", { agentId: agent.id, empty: true });
+                if (toolCall) {
+                  stopAutopilotNotice = {
+                    agentId: agent.id,
+                    agentName: String(agent.name || "").trim() || "AI",
+                    message: toolCall.message || "Conversation complete",
+                  };
+                  send("autopilot_stopped", stopAutopilotNotice);
+                  if (agent.id === lastAgentIdInOrder) {
+                    await maybeAutoTitleAfterFirstRound();
+                  }
+                  break outer;
+                }
+                break;
+              }
+
+              // Ensure the chat UI doesn't show any tool-call sentinel JSON.
+              send("agent_replace", { agentId: agent.id, content: finalText });
+
+              const msg = await prisma.message.create({
+                data: {
+                  conversationId,
+                  role: "ASSISTANT",
+                  endpointId: agent.endpointId,
+                  agentId: agent.id,
+                  content: finalText,
+                  roundIndex: currentRoundIndex,
+                },
               });
-              return;
-            }
+              // Keep conversation list ordering accurate.
+              await prisma.conversation.update({
+                where: { id: conversationId },
+                data: { updatedAt: new Date() },
+              });
+              historyMessages.push(msg);
+              promptHistory.push(msg);
+              send("agent_finished", { agentId: agent.id, messageId: msg.id });
 
-            let toolCall: null | { message: string } = null;
-            if (stopToolEnabled) {
-              const extracted = extractStopAutopilotToolCall(output);
-              output = extracted.cleaned;
-              toolCall = extracted.toolCall;
-            }
-
-            const finalText = output.trim();
-            if (!finalText) {
-              send("agent_finished", { agentId: agent.id, empty: true });
               if (toolCall) {
                 stopAutopilotNotice = {
                   agentId: agent.id,
@@ -550,47 +822,17 @@ export async function POST(
                 }
                 break outer;
               }
-              continue;
-            }
 
-            const msg = await prisma.message.create({
-              data: {
-                conversationId,
-                role: "ASSISTANT",
-                endpointId: agent.endpointId,
-                agentId: agent.id,
-                content: finalText,
-                roundIndex: currentRoundIndex,
-              },
-            });
-            // Keep conversation list ordering accurate.
-            await prisma.conversation.update({
-              where: { id: conversationId },
-              data: { updatedAt: new Date() },
-            });
-            historyMessages.push(msg);
-            send("agent_finished", { agentId: agent.id, messageId: msg.id });
-
-            if (toolCall) {
-              stopAutopilotNotice = {
-                agentId: agent.id,
-                agentName: String(agent.name || "").trim() || "AI",
-                message: toolCall.message || "Conversation complete",
-              };
-              send("autopilot_stopped", stopAutopilotNotice);
-              if (agent.id === lastAgentIdInOrder) {
-                await maybeAutoTitleAfterFirstRound();
+              if (autopilot && historyMessages.length > HISTORY_BUFFER_LIMIT) {
+                const recent = await prisma.message.findMany({
+                  where: { conversationId },
+                  orderBy: { createdAt: "desc" },
+                  take: HISTORY_BUFFER_LIMIT,
+                });
+                historyMessages = recent.slice().reverse();
               }
-              break outer;
-            }
 
-            if (autopilot && historyMessages.length > HISTORY_BUFFER_LIMIT) {
-              const recent = await prisma.message.findMany({
-                where: { conversationId },
-                orderBy: { createdAt: "desc" },
-                take: HISTORY_BUFFER_LIMIT,
-              });
-              historyMessages = recent.slice().reverse();
+              break;
             }
           }
 

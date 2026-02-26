@@ -1,4 +1,10 @@
-import type { Agent, Endpoint, EndpointProviderType } from "@prisma/client";
+import type {
+  Agent,
+  AgentMcpServer,
+  AgentMcpTool,
+  Endpoint,
+  EndpointProviderType,
+} from "@prisma/client";
 
 import { prisma } from "@/lib/db";
 
@@ -16,6 +22,13 @@ export type AgentPublic = {
   sortOrder: number;
   createdAt: Date;
   updatedAt: Date;
+  mcpServers: Array<{
+    id: string;
+    mcpServerId: string;
+    enabled: boolean;
+    sortOrder: number;
+    toolNames: string[];
+  }>;
   endpoint: {
     id: string;
     name: string;
@@ -40,7 +53,9 @@ export type AgentCreateInput = {
 
 export type AgentUpdateInput = Partial<AgentCreateInput>;
 
-function toPublic(agent: Agent & { endpoint: Endpoint }): AgentPublic {
+function toPublic(
+  agent: Agent & { endpoint: Endpoint; mcpServers: Array<AgentMcpServer & { tools: AgentMcpTool[] }> },
+): AgentPublic {
   return {
     id: agent.id,
     endpointId: agent.endpointId,
@@ -55,6 +70,19 @@ function toPublic(agent: Agent & { endpoint: Endpoint }): AgentPublic {
     sortOrder: agent.sortOrder,
     createdAt: agent.createdAt,
     updatedAt: agent.updatedAt,
+    mcpServers: (agent.mcpServers ?? [])
+      .slice()
+      .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || String(a.id).localeCompare(String(b.id)))
+      .map((s) => ({
+        id: String(s.id),
+        mcpServerId: String(s.mcpServerId),
+        enabled: Boolean(s.enabled),
+        sortOrder: Number(s.sortOrder ?? 0),
+        toolNames: (s.tools ?? [])
+          .map((t) => String(t.toolName ?? "").trim())
+          .filter(Boolean)
+          .sort((a, b) => a.localeCompare(b)),
+      })),
     endpoint: {
       id: agent.endpoint.id,
       name: agent.endpoint.name,
@@ -67,7 +95,7 @@ function toPublic(agent: Agent & { endpoint: Endpoint }): AgentPublic {
 
 export async function listAgentsPublic(): Promise<AgentPublic[]> {
   const agents = await prisma.agent.findMany({
-    include: { endpoint: true },
+    include: { endpoint: true, mcpServers: { include: { tools: true } } },
     orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
   });
   return agents.map(toPublic);
@@ -76,7 +104,7 @@ export async function listAgentsPublic(): Promise<AgentPublic[]> {
 export async function getAgentPublic(id: string): Promise<AgentPublic | null> {
   const agent = await prisma.agent.findUnique({
     where: { id },
-    include: { endpoint: true },
+    include: { endpoint: true, mcpServers: { include: { tools: true } } },
   });
   return agent ? toPublic(agent) : null;
 }
@@ -103,7 +131,7 @@ export async function createAgent(input: AgentCreateInput): Promise<AgentPublic>
       enabled: input.enabled ?? true,
       sortOrder: input.sortOrder ?? 0,
     },
-    include: { endpoint: true },
+    include: { endpoint: true, mcpServers: { include: { tools: true } } },
   });
 
   return toPublic(agent);
@@ -136,7 +164,7 @@ export async function updateAgent(
   const agent = await prisma.agent.update({
     where: { id },
     data,
-    include: { endpoint: true },
+    include: { endpoint: true, mcpServers: { include: { tools: true } } },
   });
 
   return toPublic(agent);

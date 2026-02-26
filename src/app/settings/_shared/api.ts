@@ -9,7 +9,21 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
 
   if (!res.ok) {
     const text = await res.text().catch(() => "");
-    throw new Error(text || `Request failed (${res.status})`);
+    let message = text || `Request failed (${res.status})`;
+    if (text) {
+      try {
+        const parsed = JSON.parse(text) as unknown;
+        if (parsed && typeof parsed === "object") {
+          const maybeError = (parsed as any).error;
+          const maybeMessage = (parsed as any).message;
+          if (typeof maybeError === "string" && maybeError.trim()) message = maybeError;
+          else if (typeof maybeMessage === "string" && maybeMessage.trim()) message = maybeMessage;
+        }
+      } catch {
+        // ignore JSON parse errors
+      }
+    }
+    throw new Error(message);
   }
 
   return (await res.json()) as T;

@@ -20,6 +20,7 @@ enum MessageRole {
   USER
   ASSISTANT
   SYSTEM
+  TOOL
 }
 
 enum RunStatus {
@@ -33,6 +34,17 @@ enum RunStatus {
 enum ConversationSummaryTrigger {
   MANUAL
   AUTO
+}
+
+enum McpTransportType {
+  HTTP
+  STDIO
+}
+
+enum McpAuthType {
+  NONE
+  BEARER
+  HEADER
 }
 
 model Endpoint {
@@ -74,6 +86,7 @@ model Agent {
   endpoint           Endpoint  @relation(fields: [endpointId], references: [id], onDelete: Cascade)
   messages           Message[]
   participants       ConversationParticipant[]
+  mcpServers         AgentMcpServer[]
 
   @@index([enabled, sortOrder])
   @@index([endpointId])
@@ -203,6 +216,71 @@ model Run {
   conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
 
   @@index([conversationId, startedAt])
+}
+
+model McpServer {
+  id           String           @id @default(cuid())
+  name         String
+  transport    McpTransportType @default(HTTP)
+  enabled      Boolean          @default(true)
+  sortOrder    Int              @default(0)
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  // HTTP transport
+  baseUrl      String?
+
+  // Local stdio transport (optional; gated by server env)
+  command      String?
+  argsJson     Json?
+
+  // Auth (stored encrypted)
+  authType              McpAuthType @default(NONE)
+  headerName            String?
+  authCiphertext        Bytes?
+  authNonce             Bytes?
+  authTag               Bytes?
+
+  // Cached discovery for UI + prompting
+  instructions          String?
+  toolsJson             Json?
+  toolsUpdatedAt        DateTime?
+
+  agents                AgentMcpServer[]
+
+  @@index([enabled, sortOrder])
+  @@index([transport])
+}
+
+model AgentMcpServer {
+  id          String    @id @default(cuid())
+  agentId     String
+  mcpServerId String
+  enabled     Boolean   @default(true)
+  sortOrder   Int       @default(0)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  agent       Agent     @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  mcpServer   McpServer @relation(fields: [mcpServerId], references: [id], onDelete: Cascade)
+  tools       AgentMcpTool[]
+
+  @@unique([agentId, mcpServerId])
+  @@index([agentId, enabled, sortOrder])
+  @@index([mcpServerId])
+}
+
+model AgentMcpTool {
+  id               String        @id @default(cuid())
+  agentMcpServerId String
+  toolName         String
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  agentMcpServer   AgentMcpServer @relation(fields: [agentMcpServerId], references: [id], onDelete: Cascade)
+
+  @@unique([agentMcpServerId, toolName])
+  @@index([agentMcpServerId])
 }
 
 

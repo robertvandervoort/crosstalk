@@ -18,6 +18,8 @@ describe("prompting", () => {
       responseGuidelinesBlock: "Response guidelines:\nGUIDELINES",
       stopToolEnabled: true,
       stopToolInstructions: "STOP_TOOL",
+      mcpToolEnabled: false,
+      mcpToolInstructions: "",
     });
 
     const msgs = built.messages;

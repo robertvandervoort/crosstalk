@@ -18,7 +18,7 @@ type DbMessage = {
   id: string;
   conversationId: string;
   agentId: string | null;
-  role: "USER" | "ASSISTANT" | "SYSTEM";
+  role: "USER" | "ASSISTANT" | "SYSTEM" | "TOOL";
   content: string;
   createdAt: string;
   agent?: { name: string } | null;
@@ -58,7 +58,7 @@ type ConversationSummaryPublic = {
 
 type RenderMessage = {
   key: string;
-  role: "user" | "assistant" | "system";
+  role: "user" | "assistant" | "system" | "tool";
   agentId: string | null;
   agentName?: string | null;
   messageId?: string;
@@ -249,7 +249,14 @@ function toRenderMessages(db: DbMessage[]): RenderMessage[] {
     key: m.id,
     messageId: m.id,
     createdAt: m.createdAt,
-    role: m.role === "USER" ? "user" : m.role === "ASSISTANT" ? "assistant" : "system",
+    role:
+      m.role === "USER"
+        ? "user"
+        : m.role === "ASSISTANT"
+          ? "assistant"
+          : m.role === "TOOL"
+            ? "tool"
+            : "system",
     agentId: m.agentId,
     agentName: m.agent?.name ? String(m.agent.name || "").trim() : null,
     content: m.content,
@@ -265,12 +272,21 @@ const MessageBubble = React.memo(function MessageBubble(props: {
   onRegenerateMessage: (messageId: string) => void;
 }) {
   const m = props.message;
+  const toolAgentLabel =
+    m.role === "tool"
+      ? (String(m.agentName || "").trim() ||
+        (m.agentId ? props.agentNameById[m.agentId] ?? "" : "")).trim()
+      : "";
   const speakerLabel =
     m.role === "user"
       ? props.userName
       : m.role === "assistant"
         ? (String(m.agentName || "").trim() ||
           (m.agentId ? props.agentNameById[m.agentId] ?? "AI" : "AI"))
+        : m.role === "tool"
+          ? toolAgentLabel
+            ? `Tool · ${toolAgentLabel}`
+            : "Tool"
         : "System";
 
   return (
@@ -280,6 +296,8 @@ const MessageBubble = React.memo(function MessageBubble(props: {
           ? "ml-auto max-w-[90%] rounded-xl bg-white text-neutral-950 p-3"
           : m.error
             ? "mr-auto max-w-[90%] rounded-xl border border-red-500/30 bg-red-500/10 p-3"
+            : m.role === "tool"
+              ? "mr-auto max-w-[90%] rounded-xl border border-amber-500/30 bg-amber-500/10 p-3"
             : "mr-auto max-w-[90%] rounded-xl border border-white/10 bg-black/20 p-3"
       }
     >
@@ -317,7 +335,7 @@ const MessageBubble = React.memo(function MessageBubble(props: {
 
       {m.role === "assistant" && !m.streaming && !m.error ? (
         <MarkdownMessage content={m.content} />
-      ) : m.role === "system" && !m.streaming && !m.error ? (
+      ) : (m.role === "system" || m.role === "tool") && !m.streaming && !m.error ? (
         <MarkdownMessage content={m.content} />
       ) : (
         <pre className="whitespace-pre-wrap break-words text-sm leading-6">{m.content}</pre>
@@ -878,6 +896,97 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
         });
       };
 
+      const discardStreamingForAgent = (agentId: string) => {
+        setMessages((prev) => {
+          const next = prev.slice();
+          for (let i = next.length - 1; i >= 0; i--) {
+            const m = next[i];
+            if (m?.streaming && m?.agentId === agentId && m?.role === "assistant") {
+              next.splice(i, 1);
+              break;
+            }
+          }
+          return next;
+        });
+      };
+
+      const replaceStreamingForAgent = (agentId: string, content: string) => {
+        setMessages((prev) => {
+          const next = prev.slice();
+          for (let i = next.length - 1; i >= 0; i--) {
+            const m = next[i];
+            if (m?.streaming && m?.agentId === agentId && m?.role === "assistant") {
+              next[i] = { ...m, content };
+              break;
+            }
+          }
+          return next;
+        });
+      };
+
+      const startToolCall = (params: {
+        toolCallId: string;
+        agentId: string;
+        agentName?: string;
+        serverName?: string;
+        toolName?: string;
+      }) => {
+        const key = `tool-${params.toolCallId}`;
+        const agentName = String(params.agentName ?? "").trim();
+        const serverName = String(params.serverName ?? "").trim() || "MCP";
+        const toolName = String(params.toolName ?? "").trim() || "(tool)";
+        const content = `Calling ${serverName} → ${toolName}…`;
+
+        setMessages((prev) => {
+          const next = prev.slice();
+          const idx = next.findIndex((m) => m.key === key);
+          const msg: RenderMessage = {
+            key,
+            role: "tool",
+            agentId: params.agentId || null,
+            agentName: agentName || null,
+            content,
+            streaming: true,
+          };
+          if (idx >= 0) next[idx] = { ...next[idx], ...msg };
+          else next.push(msg);
+          return next;
+        });
+      };
+
+      const finishToolCall = (params: {
+        toolCallId: string;
+        agentId: string;
+        agentName?: string;
+        messageId?: string;
+        createdAt?: string;
+        content?: string;
+        ok?: boolean;
+      }) => {
+        const key = `tool-${params.toolCallId}`;
+        const agentName = String(params.agentName ?? "").trim();
+        const content = String(params.content ?? "").trim() || "(tool call finished)";
+        const createdAt = params.createdAt ? String(params.createdAt) : undefined;
+
+        setMessages((prev) => {
+          const next = prev.slice();
+          const idx = next.findIndex((m) => m.key === key);
+          const base: RenderMessage = {
+            key,
+            role: "tool",
+            agentId: params.agentId || null,
+            agentName: agentName || null,
+            messageId: params.messageId ? String(params.messageId) : undefined,
+            createdAt,
+            content,
+            streaming: false,
+          };
+          if (idx >= 0) next[idx] = { ...next[idx], ...base };
+          else next.push(base);
+          return next;
+        });
+      };
+
       const discardStreaming = () => {
         setMessages((prev) => {
           const next = prev.slice();
@@ -913,8 +1022,30 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
             pushAgentMessageIfNeeded(String(data.agentId));
           } else if (event === "agent_delta") {
             appendDelta(String(data.agentId), String(data.delta ?? ""));
+          } else if (event === "agent_replace") {
+            replaceStreamingForAgent(String(data.agentId ?? ""), String(data.content ?? ""));
+          } else if (event === "agent_discard") {
+            discardStreamingForAgent(String(data.agentId ?? ""));
           } else if (event === "agent_finished") {
             finishAgent(String(data.agentId));
+          } else if (event === "tool_started") {
+            startToolCall({
+              toolCallId: String(data.toolCallId ?? ""),
+              agentId: String(data.agentId ?? ""),
+              agentName: String(data.agentName ?? ""),
+              serverName: String(data.serverName ?? ""),
+              toolName: String(data.toolName ?? ""),
+            });
+          } else if (event === "tool_finished") {
+            finishToolCall({
+              toolCallId: String(data.toolCallId ?? ""),
+              agentId: String(data.agentId ?? ""),
+              agentName: String(data.agentName ?? ""),
+              messageId: data.messageId ? String(data.messageId) : undefined,
+              createdAt: data.createdAt ? String(data.createdAt) : undefined,
+              content: data.content ? String(data.content) : undefined,
+              ok: Boolean(data.ok),
+            });
           } else if (event === "conversation_titled") {
             const title = String(data.title ?? "").trim();
             setConversationTitle(title || null);

@@ -16,7 +16,7 @@ export type ConversationPreviewClient = {
   forkedFromMessageId: string | null;
   messageCount: number;
   lastMessage: null | {
-    role: "USER" | "ASSISTANT" | "SYSTEM";
+    role: "USER" | "ASSISTANT" | "SYSTEM" | "TOOL";
     content: string;
     agentName: string | null;
   };
@@ -176,6 +176,8 @@ export function ChatsClient(props: { initialConversations: ConversationPreviewCl
                   ? "You"
                   : last?.role === "SYSTEM"
                     ? "System"
+                    : last?.role === "TOOL"
+                      ? "Tool"
                     : "";
 
             const selected = selectedIds.has(c.id);

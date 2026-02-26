@@ -12,7 +12,7 @@ import {
   providerLabel,
   temperaturePersona,
 } from "../_shared/format";
-import type { AgentPublic, EndpointPublic, ModelInfo } from "../_shared/types";
+import type { AgentPublic, EndpointPublic, McpServerPublic, ModelInfo } from "../_shared/types";
 
 export function AgentsClient() {
   const [loading, setLoading] = React.useState(true);
@@ -20,6 +20,8 @@ export function AgentsClient() {
 
   const [endpoints, setEndpoints] = React.useState<EndpointPublic[]>([]);
   const [agents, setAgents] = React.useState<AgentPublic[]>([]);
+  const [mcpServers, setMcpServers] = React.useState<McpServerPublic[]>([]);
+  const [mcpStdioEnabled, setMcpStdioEnabled] = React.useState(false);
   const [systemEndpointId, setSystemEndpointId] = React.useState<string | null>(null);
 
   const [expandedAgentsById, setExpandedAgentsById] = React.useState<Record<string, boolean>>({});
@@ -69,15 +71,18 @@ export function AgentsClient() {
     setLoading(true);
     setError(null);
     try {
-      const [eps, ags, settings] = await Promise.all([
+      const [eps, ags, mcp, settings] = await Promise.all([
         api<{ endpoints: EndpointPublic[] }>("/api/endpoints"),
         api<{ agents: AgentPublic[] }>("/api/agents"),
+        api<{ servers: McpServerPublic[]; stdioEnabled?: boolean }>("/api/mcp/servers"),
         api<{ systemEndpoint?: { endpointId: string | null } }>("/api/settings"),
       ]);
       const sysId = settings.systemEndpoint?.endpointId ?? null;
       setSystemEndpointId(sysId);
       setEndpoints(sysId ? eps.endpoints.filter((e) => e.id !== sysId) : eps.endpoints);
       setAgents(ags.agents);
+      setMcpServers(Array.isArray(mcp.servers) ? mcp.servers : []);
+      setMcpStdioEnabled(Boolean(mcp.stdioEnabled));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load agents");
     } finally {
@@ -119,6 +124,69 @@ export function AgentsClient() {
     setError(null);
     await fetch(`/api/agents/${id}`, { method: "DELETE" });
     await refresh();
+  }
+
+  async function attachMcp(agentId: string, mcpServerId: string) {
+    setError(null);
+    try {
+      await api<{ link: any }>(`/api/agents/${agentId}/mcp/servers`, {
+        method: "POST",
+        body: JSON.stringify({ mcpServerId }),
+      });
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to attach MCP server");
+    }
+  }
+
+  async function detachMcp(agentId: string, agentMcpServerId: string) {
+    setError(null);
+    try {
+      const res = await fetch(`/api/agents/${agentId}/mcp/servers/${agentMcpServerId}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) {
+        const text = await res.text().catch(() => "");
+        throw new Error(text || `Failed (${res.status})`);
+      }
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to detach MCP server");
+    }
+  }
+
+  async function replaceMcpTools(agentId: string, agentMcpServerId: string, toolNames: string[]) {
+    setError(null);
+    try {
+      await api<{ link: any }>(`/api/agents/${agentId}/mcp/servers/${agentMcpServerId}/tools`, {
+        method: "PUT",
+        body: JSON.stringify({ toolNames }),
+      });
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to update MCP tools");
+    }
+  }
+
+  async function refreshMcpServerTools(serverId: string) {
+    setError(null);
+    try {
+      const res = await fetch(`/api/mcp/servers/${serverId}/connect`, { method: "POST" });
+      const text = await res.text().catch(() => "");
+      let data: any = null;
+      try {
+        data = text ? JSON.parse(text) : null;
+      } catch {
+        data = null;
+      }
+      if (!res.ok || data?.ok === false) {
+        const msg = typeof data?.message === "string" ? data.message : text || `Failed (${res.status})`;
+        throw new Error(msg);
+      }
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to refresh MCP tools");
+    }
   }
 
   const endpointsSorted = React.useMemo(() => {
@@ -426,6 +494,14 @@ export function AgentsClient() {
                   onLoadModels={(endpointId) => void loadModels(endpointId)}
                   onPatch={(patch) => void patchAgent(a.id, patch)}
                   onDelete={() => void deleteAgent(a.id)}
+                  mcpServers={mcpServers}
+                  mcpStdioEnabled={mcpStdioEnabled}
+                  onAttachMcpServer={(mcpServerId) => void attachMcp(a.id, mcpServerId)}
+                  onDetachMcpServer={(agentMcpServerId) => void detachMcp(a.id, agentMcpServerId)}
+                  onReplaceMcpTools={(agentMcpServerId, toolNames) =>
+                    void replaceMcpTools(a.id, agentMcpServerId, toolNames)
+                  }
+                  onRefreshMcpServerTools={(mcpServerId) => void refreshMcpServerTools(mcpServerId)}
                 />
               ))}
             </div>
@@ -445,19 +521,40 @@ function AgentCard(props: {
   onLoadModels: (endpointId: string) => void;
   onPatch: (patch: Record<string, unknown>) => void;
   onDelete: () => void;
+  mcpServers: McpServerPublic[];
+  mcpStdioEnabled: boolean;
+  onAttachMcpServer: (mcpServerId: string) => void;
+  onDetachMcpServer: (agentMcpServerId: string) => void;
+  onReplaceMcpTools: (agentMcpServerId: string, toolNames: string[]) => void;
+  onRefreshMcpServerTools: (mcpServerId: string) => void;
 }) {
   const a = props.agent;
   const models = props.modelsByEndpointId[a.endpointId];
   const desc = a.characterDescription?.trim();
+  const totalSelectedTools = (a.mcpServers ?? []).reduce((sum, s) => sum + (s.toolNames?.length ?? 0), 0);
   const [tempDraft, setTempDraft] = React.useState<string>(
     typeof a.temperature === "number" && Number.isFinite(a.temperature) ? formatTemperature(a.temperature) : "",
   );
+  const [attachServerId, setAttachServerId] = React.useState<string>("");
 
   React.useEffect(() => {
     setTempDraft(
       typeof a.temperature === "number" && Number.isFinite(a.temperature) ? formatTemperature(a.temperature) : "",
     );
   }, [a.id, a.temperature]);
+
+  const mcpServerById = React.useMemo(() => {
+    return Object.fromEntries(props.mcpServers.map((s) => [s.id, s])) as Record<string, McpServerPublic>;
+  }, [props.mcpServers]);
+
+  const attachableServers = React.useMemo(() => {
+    const attached = new Set((a.mcpServers ?? []).map((s) => s.mcpServerId));
+    return props.mcpServers
+      .filter((s) => s.enabled)
+      .filter((s) => !attached.has(s.id))
+      .slice()
+      .sort((x, y) => (x.sortOrder ?? 0) - (y.sortOrder ?? 0) || x.name.localeCompare(y.name));
+  }, [a.mcpServers, props.mcpServers]);
 
   return (
     <div className="min-w-0 rounded-xl border border-white/10 bg-white/5 p-5">
@@ -676,8 +773,254 @@ function AgentCard(props: {
               />
             </label>
           </div>
+
+          <div className="mt-6 rounded-xl border border-white/10 bg-black/20 p-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="space-y-1">
+                <div className="text-sm font-semibold">MCP</div>
+                <div className="text-xs text-white/60">
+                  Attach MCP servers and choose which tools this agent is allowed to use.
+                </div>
+              </div>
+              {totalSelectedTools >= 30 ? (
+                <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                  {totalSelectedTools} tools selected. Capability may degrade at 30+ tools.
+                </div>
+              ) : null}
+            </div>
+
+            <div className="mt-3 flex flex-wrap items-end gap-2">
+              <label className="grid gap-1 text-sm">
+                <span className="text-white/80">Attach server</span>
+                <select
+                  className="h-10 min-w-[240px] rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30 disabled:opacity-60"
+                  value={attachServerId}
+                  onChange={(e) => setAttachServerId(e.target.value)}
+                  disabled={!attachableServers.length}
+                >
+                  <option value="">{attachableServers.length ? "(select)" : "(none available)"}</option>
+                  {attachableServers.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={!attachServerId}
+                onClick={() => {
+                  if (!attachServerId) return;
+                  props.onAttachMcpServer(attachServerId);
+                  setAttachServerId("");
+                }}
+              >
+                Attach
+              </Button>
+              {!props.mcpServers.length ? (
+                <span className="text-xs text-white/50">
+                  Add servers in Settings → MCP Servers.
+                </span>
+              ) : null}
+              {!props.mcpStdioEnabled ? (
+                <span className="text-xs text-white/50">
+                  Local process MCP is disabled unless <code>CROSSTALK_ENABLE_MCP_STDIO=1</code> is set.
+                </span>
+              ) : null}
+            </div>
+
+            <div className="mt-4 grid gap-3">
+              {(a.mcpServers ?? []).length ? (
+                (a.mcpServers ?? [])
+                  .slice()
+                  .sort((x, y) => (x.sortOrder ?? 0) - (y.sortOrder ?? 0) || x.id.localeCompare(y.id))
+                  .map((link) => (
+                    <AgentMcpServerCard
+                      key={link.id}
+                      link={link}
+                      server={mcpServerById[link.mcpServerId]}
+                      onDetach={() => props.onDetachMcpServer(link.id)}
+                      onRefreshServerTools={() => props.onRefreshMcpServerTools(link.mcpServerId)}
+                      onReplaceTools={(toolNames) => props.onReplaceMcpTools(link.id, toolNames)}
+                    />
+                  ))
+              ) : (
+                <div className="text-xs text-white/60">No MCP servers attached to this agent.</div>
+              )}
+            </div>
+          </div>
         </>
       ) : null}
+    </div>
+  );
+}
+
+function AgentMcpServerCard(props: {
+  link: AgentPublic["mcpServers"][number];
+  server?: McpServerPublic;
+  onDetach: () => void;
+  onRefreshServerTools: () => void;
+  onReplaceTools: (toolNames: string[]) => void;
+}) {
+  const { link, server } = props;
+  const availableTools = server?.tools ?? [];
+  const [search, setSearch] = React.useState("");
+  const [draft, setDraft] = React.useState<string[]>(link.toolNames ?? []);
+  const [saving, setSaving] = React.useState(false);
+
+  React.useEffect(() => {
+    setDraft(link.toolNames ?? []);
+  }, [link.id, link.toolNames]);
+
+  const filteredTools = React.useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const tools = availableTools.slice().sort((a, b) => a.name.localeCompare(b.name));
+    if (!q) return tools;
+    return tools.filter((t) => t.name.toLowerCase().includes(q) || (t.description || "").toLowerCase().includes(q));
+  }, [availableTools, search]);
+
+  const selectedSet = React.useMemo(() => new Set(draft), [draft]);
+  const selectedCount = draft.length;
+  const availableCount = availableTools.length;
+  const canSave = (() => {
+    const a = (link.toolNames ?? []).slice().sort().join("\n");
+    const b = draft.slice().sort().join("\n");
+    return a !== b;
+  })();
+
+  const showTools = availableCount > 0;
+
+  async function save() {
+    if (!canSave || saving) return;
+    setSaving(true);
+    try {
+      props.onReplaceTools(draft);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="rounded-lg border border-white/10 bg-white/5 p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="truncate text-sm font-semibold">
+              {server?.name ?? "Unknown server"}
+            </div>
+            {server ? (
+              <span className="rounded-full border border-white/10 bg-black/20 px-2 py-0.5 text-xs text-white/70">
+                {server.transport === "HTTP" ? "HTTP(S)" : "STDIO"}
+              </span>
+            ) : null}
+            <span className="rounded-full border border-white/10 bg-black/20 px-2 py-0.5 text-xs text-white/70">
+              Selected: {selectedCount}
+              {availableCount ? ` / ${availableCount}` : ""}
+            </span>
+            {selectedCount >= 30 ? (
+              <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-xs text-amber-200">
+                30+ tools warning
+              </span>
+            ) : null}
+          </div>
+          {server?.baseUrl ? <div className="mt-1 truncate text-xs text-white/50">{server.baseUrl}</div> : null}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="secondary" size="sm" onClick={props.onRefreshServerTools} disabled={!server}>
+            Refresh tools
+          </Button>
+          <Button variant="danger" size="sm" onClick={props.onDetach}>
+            Detach
+          </Button>
+        </div>
+      </div>
+
+      {!server ? (
+        <div className="mt-3 text-xs text-white/60">
+          This server is missing (deleted?) or not loaded.
+        </div>
+      ) : !showTools ? (
+        <div className="mt-3 text-xs text-white/60">
+          No tools cached yet. Click “Refresh tools” to discover the tool list.
+        </div>
+      ) : (
+        <details className="mt-3 rounded-lg border border-white/10 bg-black/20 p-3">
+          <summary className="cursor-pointer text-sm text-white/80">
+            Tools ({selectedCount} selected)
+          </summary>
+
+          <div className="mt-3 grid gap-2 sm:grid-cols-[1fr_auto] sm:items-end">
+            <label className="grid gap-1 text-sm">
+              <span className="text-white/70">Search</span>
+              <input
+                className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Filter tools…"
+              />
+            </label>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setDraft([])}
+              >
+                Clear
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => setDraft(availableTools.map((t) => t.name))}
+              >
+                Select all
+              </Button>
+              <Button
+                type="button"
+                variant="default"
+                size="sm"
+                className="addNewButton"
+                disabled={!canSave || saving}
+                onClick={() => void save()}
+              >
+                Save
+              </Button>
+            </div>
+          </div>
+
+          <div className="mt-3 max-h-64 overflow-auto rounded-md border border-white/10 bg-black/20 p-2">
+            <div className="grid gap-2">
+              {filteredTools.map((t) => {
+                const checked = selectedSet.has(t.name);
+                return (
+                  <label key={t.name} className="flex items-start gap-2 text-xs text-white/80">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5 h-4 w-4 accent-white"
+                      checked={checked}
+                      onChange={(e) => {
+                        const next = new Set(draft);
+                        if (e.target.checked) next.add(t.name);
+                        else next.delete(t.name);
+                        setDraft(Array.from(next));
+                      }}
+                    />
+                    <span className="min-w-0">
+                      <code className="text-white/90">{t.name}</code>
+                      {t.description ? (
+                        <div className="mt-0.5 text-white/60">{t.description}</div>
+                      ) : null}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+        </details>
+      )}
     </div>
   );
 }

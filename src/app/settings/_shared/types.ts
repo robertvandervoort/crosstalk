@@ -30,12 +30,40 @@ export type AgentPublic = {
   maxResponseTokens: number | null;
   enabled: boolean;
   sortOrder: number;
+  mcpServers: Array<{
+    id: string;
+    mcpServerId: string;
+    enabled: boolean;
+    sortOrder: number;
+    toolNames: string[];
+  }>;
   endpoint: {
     id: string;
     name: string;
     providerType: ProviderType;
     enabled: boolean;
   };
+};
+
+export type McpToolDefinition = {
+  name: string;
+  description?: string;
+  inputSchema?: unknown;
+};
+
+export type McpServerPublic = {
+  id: string;
+  name: string;
+  transport: "HTTP" | "STDIO";
+  baseUrl: string | null;
+  enabled: boolean;
+  sortOrder: number;
+  authType: "NONE" | "BEARER" | "HEADER";
+  headerName: string | null;
+  hasAuthSecret: boolean;
+  instructions: string | null;
+  tools: McpToolDefinition[];
+  toolsUpdatedAt: string | null;
 };
 
 export type ScenarioPublic = {

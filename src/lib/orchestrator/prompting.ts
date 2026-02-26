@@ -2,7 +2,7 @@ import { withSystemPrompt } from "@/lib/providers";
 import type { ChatMessage } from "@/lib/providers/types";
 
 export type DbMessageLike = {
-  role: "USER" | "ASSISTANT" | "SYSTEM";
+  role: "USER" | "ASSISTANT" | "SYSTEM" | "TOOL";
   content: string;
   agentId?: string | null;
   endpointId?: string | null;
@@ -28,6 +28,7 @@ export function dbMessagesToMultiAgentChatMessages(params: {
   return messages.map((m) => {
     if (m.role === "USER") return { role: "user", content: `${userName}: ${m.content}` };
     if (m.role === "SYSTEM") return { role: "system", content: m.content };
+    if (m.role === "TOOL") return { role: "user", content: `Tool: ${m.content}` };
 
     // Multi-agent chats: preserve assistant/user roles for better semantics, but
     // include speaker attribution in the content because most providers don't
@@ -57,6 +58,8 @@ export function composeCombinedSystemPrompt(params: {
   responseGuidelinesBlock: string;
   stopToolEnabled: boolean;
   stopToolInstructions: string;
+  mcpToolEnabled: boolean;
+  mcpToolInstructions: string;
 }): string {
   const {
     scenarioText,
@@ -66,6 +69,8 @@ export function composeCombinedSystemPrompt(params: {
     responseGuidelinesBlock,
     stopToolEnabled,
     stopToolInstructions,
+    mcpToolEnabled,
+    mcpToolInstructions,
   } = params;
 
   return [
@@ -75,6 +80,7 @@ export function composeCombinedSystemPrompt(params: {
     agentPrompt,
     responseGuidelinesBlock,
     stopToolEnabled ? stopToolInstructions : "",
+    mcpToolEnabled ? mcpToolInstructions : "",
   ]
     .filter((p) => p && String(p).trim())
     .join("\n\n");
@@ -92,6 +98,8 @@ export function buildProviderMessagesForAgentTurn(params: {
   responseGuidelinesBlock: string;
   stopToolEnabled: boolean;
   stopToolInstructions: string;
+  mcpToolEnabled: boolean;
+  mcpToolInstructions: string;
 }): { combinedSystemPrompt: string; messages: ChatMessage[] } {
   const {
     historyMessages,
@@ -105,6 +113,8 @@ export function buildProviderMessagesForAgentTurn(params: {
     responseGuidelinesBlock,
     stopToolEnabled,
     stopToolInstructions,
+    mcpToolEnabled,
+    mcpToolInstructions,
   } = params;
 
   const multiAgent = dbMessagesToMultiAgentChatMessages({
@@ -121,6 +131,8 @@ export function buildProviderMessagesForAgentTurn(params: {
     responseGuidelinesBlock,
     stopToolEnabled,
     stopToolInstructions,
+    mcpToolEnabled,
+    mcpToolInstructions,
   });
 
   const withSystem = withSystemPrompt(multiAgent, combinedSystemPrompt);
