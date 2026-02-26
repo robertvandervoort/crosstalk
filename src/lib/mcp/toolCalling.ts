@@ -8,28 +8,109 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-export function extractMcpToolCall(output: string): { cleaned: string; toolCall: McpToolCall | null } {
-  const trimmedEnd = output.replace(/\s+$/, "");
-  const lines = trimmedEnd.split(/\r?\n/);
-  const lastLine = (lines[lines.length - 1] ?? "").trim();
-  if (!lastLine.startsWith("{") || !lastLine.endsWith("}")) {
-    return { cleaned: output, toolCall: null };
-  }
-
+function parseMcpToolCallJson(jsonText: string): McpToolCall | null {
   try {
-    const obj = JSON.parse(lastLine) as any;
-    if (obj?.crosstalk_tool !== "mcp_call") return { cleaned: output, toolCall: null };
+    const obj = JSON.parse(jsonText) as any;
+    if (obj?.crosstalk_tool !== "mcp_call") return null;
     const serverId = typeof obj?.serverId === "string" ? obj.serverId.trim() : "";
     const toolName = typeof obj?.toolName === "string" ? obj.toolName.trim() : "";
     const args = obj?.arguments;
     const argumentsObj: Record<string, unknown> = isPlainObject(args) ? args : {};
-    if (!serverId || !toolName) return { cleaned: output, toolCall: null };
-
-    const cleaned = lines.slice(0, -1).join("\n").replace(/\s+$/, "");
-    return { cleaned, toolCall: { serverId, toolName, arguments: argumentsObj } };
+    if (!serverId || !toolName) return null;
+    return { serverId, toolName, arguments: argumentsObj };
   } catch {
-    return { cleaned: output, toolCall: null };
+    return null;
   }
+}
+
+function unwrapWholeJsonCodeFence(text: string): string | null {
+  const trimmed = text.trim();
+  const m = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  if (!m) return null;
+  return String(m[1] ?? "").trim();
+}
+
+function extractTrailingJsonObject(text: string): { prefix: string; json: string } | null {
+  const s = text.replace(/\s+$/, "");
+  if (!s.endsWith("}")) return null;
+
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (let i = s.length - 1; i >= 0; i -= 1) {
+    const ch = s[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (ch === "\\") {
+        escaped = true;
+        continue;
+      }
+      if (ch === '"') {
+        inString = false;
+        continue;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = true;
+      escaped = false;
+      continue;
+    }
+    if (ch === "}") {
+      depth += 1;
+      continue;
+    }
+    if (ch === "{") {
+      depth -= 1;
+      if (depth === 0) {
+        const json = s.slice(i);
+        const prefix = s.slice(0, i);
+        return { prefix, json };
+      }
+    }
+  }
+
+  return null;
+}
+
+export function extractMcpToolCall(output: string): { cleaned: string; toolCall: McpToolCall | null } {
+  const trimmedEnd = output.replace(/\s+$/, "");
+
+  // Common LLM behavior: return a pretty-printed JSON block as the entire response.
+  // Accept that format (and fenced JSON) in addition to the intended one-line sentinel.
+  const whole = trimmedEnd.trim();
+  if (whole.startsWith("```")) {
+    const unfenced = unwrapWholeJsonCodeFence(whole);
+    if (unfenced && unfenced.startsWith("{") && unfenced.endsWith("}")) {
+      const toolCall = parseMcpToolCallJson(unfenced);
+      if (toolCall) return { cleaned: "", toolCall };
+    }
+  }
+  if (whole.startsWith("{") && whole.endsWith("}")) {
+    const toolCall = parseMcpToolCallJson(whole);
+    if (toolCall) return { cleaned: "", toolCall };
+  }
+
+  const lines = trimmedEnd.split(/\r?\n/);
+  const lastLine = (lines[lines.length - 1] ?? "").trim();
+  if (!lastLine.startsWith("{") || !lastLine.endsWith("}")) {
+    const trailing = extractTrailingJsonObject(trimmedEnd);
+    if (!trailing) return { cleaned: output, toolCall: null };
+    const toolCall = parseMcpToolCallJson(trailing.json);
+    if (!toolCall) return { cleaned: output, toolCall: null };
+    const cleaned = trailing.prefix.replace(/\s+$/, "");
+    return { cleaned, toolCall };
+  }
+
+  const toolCall = parseMcpToolCallJson(lastLine);
+  if (!toolCall) return { cleaned: output, toolCall: null };
+  const cleaned = lines.slice(0, -1).join("\n").replace(/\s+$/, "");
+  return { cleaned, toolCall };
 }
 
 export function redactForDisplay(value: unknown): unknown {

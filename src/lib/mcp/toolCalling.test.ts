@@ -16,6 +16,39 @@ describe("mcp toolCalling", () => {
     });
   });
 
+  it("extracts an MCP tool call when the entire output is a multi-line JSON object", () => {
+    const output = [
+      "{",
+      '  "crosstalk_tool": "mcp_call",',
+      '  "serverId": "srv1",',
+      '  "toolName": "search",',
+      '  "arguments": {',
+      '    "q": "hello"',
+      "  }",
+      "}",
+    ].join("\n");
+
+    const res = extractMcpToolCall(output);
+    expect(res.cleaned).toBe("");
+    expect(res.toolCall).toEqual({
+      serverId: "srv1",
+      toolName: "search",
+      arguments: { q: "hello" },
+    });
+  });
+
+  it("extracts an MCP tool call when wrapped in a fenced JSON block", () => {
+    const output = [
+      "```json",
+      '{ "crosstalk_tool": "mcp_call", "serverId": "srv1", "toolName": "search", "arguments": { "q": "hello" } }',
+      "```",
+    ].join("\n");
+
+    const res = extractMcpToolCall(output);
+    expect(res.cleaned).toBe("");
+    expect(res.toolCall?.toolName).toBe("search");
+  });
+
   it("ignores non-tool JSON or non-JSON endings", () => {
     expect(extractMcpToolCall("hi\nnot json").toolCall).toBeNull();
     expect(extractMcpToolCall('hi\n{"crosstalk_tool":"stop_autopilot"}').toolCall).toBeNull();
