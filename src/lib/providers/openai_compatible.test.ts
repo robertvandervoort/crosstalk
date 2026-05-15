@@ -1,5 +1,3 @@
-import { beforeEach, afterEach, vi } from "vitest";
-
 import { createOpenAICompatibleAdapter } from "./openai_compatible";
 
 function streamFromString(input: string): ReadableStream<Uint8Array> {

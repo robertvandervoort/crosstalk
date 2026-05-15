@@ -1,6 +1,6 @@
 # Crosstalk — Current state
 
-Last updated: 2026-02-10 15:49:05 CST
+Last updated: 2026-02-13 10:06:23 CST
 
 ## High-level
 
@@ -11,6 +11,69 @@ Crosstalk is a self-hosted multi-agent LLM “chatroom”: you configure **endpo
 - **Web app**: Next.js App Router (UI + API routes)
 - **DB**: Postgres via Prisma
 - **Default port**: the app serves on **54321** (see `docker-compose.yml`)
+
+## Observability (OpenTelemetry)
+
+Crosstalk exports **traces, metrics, and logs** via **OpenTelemetry (OTLP)** to an OTEL Collector (configured in env). The implementation emphasizes **AI/LLM observability** so you can correlate **slow spans** with the exact prompt and response (with safe truncation), plus token usage.
+
+### Startup + exporters
+
+- Next.js uses `src/instrumentation.ts` (Node runtime) to initialize OTEL at server startup.
+- OTEL SDK initialization lives in `src/instrumentation.node.ts`:
+  - **Traces exporter**: OTLP/HTTP (uses `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` or `OTEL_EXPORTER_OTLP_ENDPOINT`)
+  - **Metrics exporter**: OTLP/HTTP (uses `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` or `OTEL_EXPORTER_OTLP_ENDPOINT`)
+  - **Logs exporter**: OTLP/HTTP (uses `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` or `OTEL_EXPORTER_OTLP_ENDPOINT`)
+  - **Resources**: `OTEL_SERVICE_NAME` + `OTEL_RESOURCE_ATTRIBUTES` (plus `deployment.environment` when set)
+- Prisma spans are enabled via `@prisma/instrumentation`.
+
+### Traces (spans + events)
+
+- **API routes**: Next.js built-in spans cover all `/api/**` route handlers.
+- **DB**: Prisma query spans via `@prisma/instrumentation`.
+- **LLM calls**: a span per LLM streaming call:
+  - span name: `crosstalk.llm.chat`
+  - operations: `turn`, `regenerate`, `summary`
+  - key attributes:
+    - `crosstalk.endpoint.id`, `crosstalk.endpoint.name`, `crosstalk.endpoint.provider_type`
+    - `crosstalk.agent.id`, `crosstalk.agent.name` (when applicable)
+    - `gen_ai.request.model`
+    - `gen_ai.usage.{input_tokens,output_tokens,total_tokens}` (reported when available; otherwise estimated)
+    - `crosstalk.llm.{duration_ms,time_to_first_token_ms,delta_count}`
+  - optional span events (previews only): `crosstalk.llm.prompt_preview`, `crosstalk.llm.response_preview`
+
+### Logs (OTEL logs correlated to traces)
+
+Logs are emitted as OTEL log records and include `trace_id` / `span_id` attributes for correlation.
+
+- **LLM prompt**: `crosstalk.llm.prompt` (messages payload, truncated + hashed)
+- **LLM response**: `crosstalk.llm.response` (response payload, truncated + hashed, token counts, latency, finish reason)
+- **Persisted chat messages**: `crosstalk.chat.message` for `USER` and `ASSISTANT` messages (truncated + hashed)
+- **Server errors**: `next.onRequestError` via `onRequestError` in `src/instrumentation.ts`
+
+### Metrics (Prometheus-friendly)
+
+- Counter: `crosstalk.llm.tokens`
+  - labels include `crosstalk.endpoint.name` / `crosstalk.endpoint.id`
+  - token dimension: `crosstalk.token.type` = `input|output|total`
+  - source dimension: `crosstalk.token.source` = `reported|estimated`
+  - also includes model/provider/agent labels for slicing
+- Histograms:
+  - `crosstalk.llm.latency_ms`
+  - `crosstalk.llm.time_to_first_token_ms`
+
+### Configuration knobs
+
+See `.env` / `env.example` (passed into the container via `docker-compose.yml`):
+
+- OTEL: `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES`, `OTEL_EXPORTER_OTLP_*`, `OTEL_TRACES_SAMPLER*`, `OTEL_PROPAGATORS`, `OTEL_SDK_DISABLED`
+- Next OTEL verbosity: `NEXT_OTEL_VERBOSE`
+- Crosstalk OTEL knobs:
+  - `CROSSTALK_OTEL_LOG_LLM_PROMPT_AND_RESPONSE`
+  - `CROSSTALK_OTEL_LOG_CHAT_PAYLOADS`
+  - `CROSSTALK_OTEL_CHAT_PAYLOAD_MAX_CHARS`
+  - `CROSSTALK_OTEL_INCLUDE_CHAT_IN_SPAN_EVENTS`
+
+Safety note: Crosstalk **does not put full prompts/responses in baggage** (baggage can propagate via HTTP headers). Full payloads are kept in OTEL logs; spans only contain attributes and optional small previews.
 
 ## Core concepts (data model)
 

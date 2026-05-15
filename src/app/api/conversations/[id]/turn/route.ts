@@ -1,4 +1,5 @@
 import type { Message as DbMessage } from "@prisma/client";
+import { SpanStatusCode, trace } from "@opentelemetry/api";
 
 import { prisma } from "@/lib/db";
 import { activeRuns } from "@/lib/orchestrator/activeRuns";
@@ -23,6 +24,18 @@ import { getEndpointForUse } from "@/lib/repos/endpoints";
 import { getConversationParticipants } from "@/lib/repos/conversationParticipants";
 import { createAdapterForEndpoint } from "@/lib/providers";
 import { trimMessagesToContextWindow } from "@/lib/llm/context";
+import {
+  chatPayloadMaxChars,
+  computeTokenCounts,
+  consumeStreamChat,
+  emitLlmPromptLog,
+  emitLlmResponseLog,
+  includeChatInSpanEventsMode,
+  recordLlmMetrics,
+  sha256Hex,
+  truncateText,
+} from "@/lib/observability/llm";
+import { emitChatMessageLog } from "@/lib/observability/chat";
 
 export const runtime = "nodejs";
 
@@ -238,6 +251,17 @@ export async function POST(
             where: { id: turnRun.id },
             data: { userMessageId },
           });
+
+          emitChatMessageLog({
+            conversationId,
+            messageId: userMsg.id,
+            role: "USER",
+            content: userMsg.content,
+            roundIndex: userMsg.roundIndex,
+            runId: turnRun.id,
+            operation: "turn",
+          });
+
           send("user_message", { id: userMsg.id, content: userMsg.content });
         } else if (!autopilot) {
           send("user_skipped", {});
@@ -316,9 +340,21 @@ export async function POST(
             let adapter:
               | ReturnType<typeof createAdapterForEndpoint>
               | null = null;
+            let endpointMeta:
+              | null
+              | {
+                  id: string;
+                  name: string;
+                  providerType: string;
+                } = null;
             try {
               const { endpoint, apiKey } = await getEndpointForUse(agent.endpointId);
               adapter = createAdapterForEndpoint({ endpoint, apiKey });
+              endpointMeta = {
+                id: endpoint.id,
+                name: String(endpoint.name || "").trim() || endpoint.id,
+                providerType: String(endpoint.providerType),
+              };
             } catch (err) {
               const message =
                 err instanceof Error ? err.message : "Failed to initialize endpoint";
@@ -364,45 +400,249 @@ export async function POST(
               trimmed: trimmed.wasTrimmed,
             });
 
-            let output = "";
-            try {
-              const agentMaxTokensRaw =
-                typeof agent.maxResponseTokens === "number" ? agent.maxResponseTokens : undefined;
-              const maxTokens =
-                safeAgentOutputTokensCap !== null
-                  ? agentMaxTokensRaw === undefined
-                    ? safeAgentOutputTokensCap
-                    : Math.min(agentMaxTokensRaw, safeAgentOutputTokensCap)
-                  : agentMaxTokensRaw;
-              for await (const delta of adapter.streamChat({
-                model: agent.selectedModel,
-                messages: trimmed.messages,
-                temperature:
-                  typeof agent.temperature === "number" ? agent.temperature : undefined,
-                maxTokens,
-                signal: abortController.signal,
-              })) {
-                if (abortController.signal.aborted) break;
-                output += delta;
-                send("agent_delta", { agentId: agent.id, delta });
-              }
-            } catch (err) {
-              if (abortController.signal.aborted) {
-                // Discard partial output per requirements.
-                send("stopped", {});
-                await prisma.run.update({
-                  where: { id: turnRun.id },
-                  data: { status: "STOPPED", finishedAt: new Date() },
-                });
-                return;
-              }
-              const message =
-                err instanceof Error ? err.message : "Unknown provider error";
-              send("agent_error", { agentId: agent.id, message });
-              continue;
-            }
+            const tracer = trace.getTracer("crosstalk.llm", "1");
+            const identity = {
+              operation: "turn" as const,
+              conversationId,
+              runId: turnRun.id,
+              agentId: agent.id,
+              agentName,
+              endpointId: endpointMeta?.id ?? agent.endpointId,
+              endpointName: endpointMeta?.name ?? endpointMeta?.id ?? agent.endpointId,
+              endpointProviderType: endpointMeta?.providerType ?? "",
+              model: agent.selectedModel,
+            };
 
-            if (abortController.signal.aborted) {
+            const outcome = await tracer.startActiveSpan(
+              "crosstalk.llm.chat",
+              {
+                attributes: {
+                  "crosstalk.operation": "turn",
+                  "crosstalk.conversation.id": conversationId,
+                  "crosstalk.run.id": turnRun.id,
+                  "crosstalk.endpoint.id": identity.endpointId,
+                  "crosstalk.endpoint.name": identity.endpointName,
+                  "crosstalk.endpoint.provider_type": identity.endpointProviderType ?? "",
+                  "crosstalk.agent.id": agent.id,
+                  "crosstalk.agent.name": agentName,
+                  "gen_ai.request.model": agent.selectedModel,
+                  "crosstalk.estimated_input_tokens": trimmed.estimatedInputTokens,
+                  "crosstalk.prompt.trimmed": Boolean(trimmed.wasTrimmed),
+                },
+              },
+              async (span) => {
+                try {
+                  // Optional small previews in span events (full bodies go to OTEL logs).
+                  const mode = includeChatInSpanEventsMode();
+                  if (mode !== "off") {
+                    const maxChars =
+                      mode === "preview" ? Math.min(512, chatPayloadMaxChars()) : chatPayloadMaxChars();
+                    const promptJson = JSON.stringify(trimmed.messages);
+                    const tp = truncateText(promptJson, maxChars);
+                    span.addEvent("crosstalk.llm.prompt_preview", {
+                      "crosstalk.preview.truncated": tp.truncated,
+                      "crosstalk.preview.text": tp.text,
+                      "crosstalk.prompt.sha256": sha256Hex(promptJson),
+                    });
+                  }
+
+                  emitLlmPromptLog({
+                    identity,
+                    messages: trimmed.messages,
+                    estimatedInputTokens: trimmed.estimatedInputTokens,
+                    trimmed: trimmed.wasTrimmed,
+                  });
+
+                  const agentMaxTokensRaw =
+                    typeof agent.maxResponseTokens === "number" ? agent.maxResponseTokens : undefined;
+                  const maxTokens =
+                    safeAgentOutputTokensCap !== null
+                      ? agentMaxTokensRaw === undefined
+                        ? safeAgentOutputTokensCap
+                        : Math.min(agentMaxTokensRaw, safeAgentOutputTokensCap)
+                      : agentMaxTokensRaw;
+
+                  let consumed;
+                  try {
+                    consumed = await consumeStreamChat(
+                      adapter!.streamChat({
+                        model: agent.selectedModel,
+                        messages: trimmed.messages,
+                        temperature: typeof agent.temperature === "number" ? agent.temperature : undefined,
+                        maxTokens,
+                        signal: abortController.signal,
+                      }),
+                      {
+                        onDelta: (delta) => send("agent_delta", { agentId: agent.id, delta }),
+                        signal: abortController.signal,
+                      },
+                    );
+                  } catch (err) {
+                    if (abortController.signal.aborted) {
+                      span.setAttribute("crosstalk.run.stopped", true);
+                      span.setStatus({ code: SpanStatusCode.ERROR, message: "aborted" });
+                      return { aborted: true as const };
+                    }
+                    const message =
+                      err instanceof Error ? err.message : "Unknown provider error";
+                    try {
+                      span.recordException(err as any);
+                    } catch {
+                      // ignore
+                    }
+                    span.setStatus({ code: SpanStatusCode.ERROR, message });
+                    return { aborted: false as const, error: message };
+                  }
+
+                  if (abortController.signal.aborted) {
+                    span.setAttribute("crosstalk.run.stopped", true);
+                    span.setStatus({ code: SpanStatusCode.ERROR, message: "aborted" });
+                    return { aborted: true as const };
+                  }
+
+                  let output = consumed.output;
+                  let toolCall: null | { message: string } = null;
+                  if (stopToolEnabled) {
+                    const extracted = extractStopAutopilotToolCall(output);
+                    output = extracted.cleaned;
+                    toolCall = extracted.toolCall;
+                  }
+
+                  const finalText = output.trim();
+                  const tokens = computeTokenCounts({
+                    estimatedInputTokens: trimmed.estimatedInputTokens,
+                    outputText: finalText,
+                    reportedUsage: consumed.result.usage,
+                  });
+
+                  // Span summary attrs (queryable in Tempo / Splunk, etc.)
+                  span.setAttribute("crosstalk.llm.delta_count", consumed.deltaCount);
+                  span.setAttribute("crosstalk.llm.duration_ms", consumed.durationMs);
+                  if (typeof consumed.timeToFirstTokenMs === "number") {
+                    span.setAttribute(
+                      "crosstalk.llm.time_to_first_token_ms",
+                      consumed.timeToFirstTokenMs,
+                    );
+                  }
+                  if (consumed.result.finishReason) {
+                    span.setAttribute("gen_ai.response.finish_reason", consumed.result.finishReason);
+                  }
+                  if (consumed.result.providerRequestId) {
+                    span.setAttribute("crosstalk.provider.request_id", consumed.result.providerRequestId);
+                  }
+                  span.setAttribute("crosstalk.response.sha256", sha256Hex(finalText));
+
+                  if (tokens.inputTokens) {
+                    span.setAttribute("gen_ai.usage.input_tokens", tokens.inputTokens.value);
+                    span.setAttribute("crosstalk.token_source.input", tokens.inputTokens.source);
+                  }
+                  if (tokens.outputTokens) {
+                    span.setAttribute("gen_ai.usage.output_tokens", tokens.outputTokens.value);
+                    span.setAttribute("crosstalk.token_source.output", tokens.outputTokens.source);
+                  }
+                  if (tokens.totalTokens) {
+                    span.setAttribute("gen_ai.usage.total_tokens", tokens.totalTokens.value);
+                    span.setAttribute("crosstalk.token_source.total", tokens.totalTokens.source);
+                  }
+
+                  // Optional response preview on the span itself.
+                  {
+                    const mode = includeChatInSpanEventsMode();
+                    if (mode !== "off") {
+                      const maxChars =
+                        mode === "preview" ? Math.min(512, chatPayloadMaxChars()) : chatPayloadMaxChars();
+                      const tr = truncateText(finalText, maxChars);
+                      span.addEvent("crosstalk.llm.response_preview", {
+                        "crosstalk.preview.truncated": tr.truncated,
+                        "crosstalk.preview.text": tr.text,
+                        "crosstalk.response.sha256": sha256Hex(finalText),
+                      });
+                    }
+                  }
+
+                  // Persist assistant message (if any), then emit logs/metrics correlated to this span.
+                  let msg: DbMessage | null = null;
+                  if (finalText) {
+                    try {
+                      msg = await prisma.message.create({
+                        data: {
+                          conversationId,
+                          role: "ASSISTANT",
+                          endpointId: agent.endpointId,
+                          agentId: agent.id,
+                          content: finalText,
+                          roundIndex: currentRoundIndex,
+                        },
+                      });
+                      // Keep conversation list ordering accurate.
+                      await prisma.conversation.update({
+                        where: { id: conversationId },
+                        data: { updatedAt: new Date() },
+                      });
+                    } catch (err) {
+                      const message =
+                        err instanceof Error ? err.message : "Failed to persist assistant message";
+                      try {
+                        span.recordException(err as any);
+                      } catch {
+                        // ignore
+                      }
+                      span.setStatus({ code: SpanStatusCode.ERROR, message });
+                      throw err;
+                    }
+
+                    span.setAttribute("crosstalk.message.id", msg.id);
+
+                    emitChatMessageLog({
+                      conversationId,
+                      messageId: msg.id,
+                      role: "ASSISTANT",
+                      content: msg.content,
+                      roundIndex: msg.roundIndex,
+                      agentId: msg.agentId ?? agent.id,
+                      agentName,
+                      endpointId: identity.endpointId,
+                      endpointName: identity.endpointName,
+                      endpointProviderType: identity.endpointProviderType,
+                      runId: turnRun.id,
+                      operation: "turn",
+                    });
+                  }
+
+                  recordLlmMetrics({
+                    identity,
+                    inputTokens: tokens.inputTokens,
+                    outputTokens: tokens.outputTokens,
+                    totalTokens: tokens.totalTokens,
+                    durationMs: consumed.durationMs,
+                    timeToFirstTokenMs: consumed.timeToFirstTokenMs,
+                  });
+
+                  emitLlmResponseLog({
+                    identity,
+                    responseText: finalText,
+                    tokens,
+                    timeToFirstTokenMs: consumed.timeToFirstTokenMs,
+                    durationMs: consumed.durationMs,
+                    deltaCount: consumed.deltaCount,
+                    finishReason: consumed.result.finishReason,
+                    providerRequestId: consumed.result.providerRequestId,
+                    messageId: msg?.id,
+                  });
+
+                  span.setStatus({ code: SpanStatusCode.OK });
+                  return { aborted: false as const, toolCall, finalText, msg };
+                } finally {
+                  try {
+                    span.end();
+                  } catch {
+                    // ignore
+                  }
+                }
+              },
+            );
+
+            if (outcome.aborted) {
               // Discard partial output per requirements.
               send("stopped", {});
               await prisma.run.update({
@@ -412,14 +652,16 @@ export async function POST(
               return;
             }
 
-            let toolCall: null | { message: string } = null;
-            if (stopToolEnabled) {
-              const extracted = extractStopAutopilotToolCall(output);
-              output = extracted.cleaned;
-              toolCall = extracted.toolCall;
+            if ("error" in outcome) {
+              send("agent_error", { agentId: agent.id, message: (outcome as any).error });
+              continue;
             }
 
-            const finalText = output.trim();
+            const toolCall =
+              typeof (outcome as any)?.toolCall === "object" ? (outcome as any).toolCall : null;
+            const finalText = String((outcome as any)?.finalText ?? "").trim();
+            const msg = ((outcome as any)?.msg ?? null) as DbMessage | null;
+
             if (!finalText) {
               send("agent_finished", { agentId: agent.id, empty: true });
               if (toolCall) {
@@ -434,23 +676,14 @@ export async function POST(
               continue;
             }
 
-            const msg = await prisma.message.create({
-              data: {
-                conversationId,
-                role: "ASSISTANT",
-                endpointId: agent.endpointId,
-                agentId: agent.id,
-                content: finalText,
-                roundIndex: currentRoundIndex,
-              },
-            });
-            // Keep conversation list ordering accurate.
-            await prisma.conversation.update({
-              where: { id: conversationId },
-              data: { updatedAt: new Date() },
-            });
-            historyMessages.push(msg);
-            send("agent_finished", { agentId: agent.id, messageId: msg.id });
+            if (msg) {
+              historyMessages.push(msg);
+              send("agent_finished", { agentId: agent.id, messageId: msg.id });
+            } else {
+              // Should not happen: non-empty output should be persisted.
+              send("agent_finished", { agentId: agent.id, empty: true });
+              continue;
+            }
 
             if (toolCall) {
               stopAutopilotNotice = {

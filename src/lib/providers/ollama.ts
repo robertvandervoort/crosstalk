@@ -1,4 +1,4 @@
-import type { EndpointAdapter, ModelInfo, StreamChatParams } from "./types";
+import type { EndpointAdapter, ModelInfo, StreamChatParams, StreamChatResult } from "./types";
 
 import { parseJsonLines } from "@/lib/streaming/jsonl";
 
@@ -10,6 +10,9 @@ type OllamaChatChunk = {
   message?: { role?: string; content?: string };
   done?: boolean;
   error?: string;
+  // Present in final chunks on many Ollama versions.
+  prompt_eval_count?: number;
+  eval_count?: number;
 };
 
 function urlJoin(baseUrl: string, path: string): string {
@@ -50,7 +53,7 @@ export function createOllamaAdapter(params: {
       temperature,
       maxTokens,
       signal,
-    }: StreamChatParams): AsyncGenerator<string, void, void> {
+    }: StreamChatParams): AsyncGenerator<string, StreamChatResult, void> {
       const res = await fetch(urlJoin(baseUrl, "/api/chat"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -77,12 +80,36 @@ export function createOllamaAdapter(params: {
         );
       }
 
+      let inputTokens: number | undefined = undefined;
+      let outputTokens: number | undefined = undefined;
+
       for await (const chunk of parseJsonLines<OllamaChatChunk>(res.body)) {
         if (chunk.error) throw new Error(chunk.error);
         const delta = chunk.message?.content;
         if (delta) yield delta;
-        if (chunk.done) return;
+
+        const it = Number(chunk.prompt_eval_count);
+        const ot = Number(chunk.eval_count);
+        if (Number.isFinite(it)) inputTokens = it;
+        if (Number.isFinite(ot)) outputTokens = ot;
+
+        if (chunk.done) {
+          const usage =
+            typeof inputTokens === "number" || typeof outputTokens === "number"
+              ? {
+                  inputTokens,
+                  outputTokens,
+                  totalTokens:
+                    typeof inputTokens === "number" && typeof outputTokens === "number"
+                      ? inputTokens + outputTokens
+                      : undefined,
+                }
+              : undefined;
+          return { usage, finishReason: "stop" };
+        }
       }
+
+      return { usage: undefined };
     },
   };
 }

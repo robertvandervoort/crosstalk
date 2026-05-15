@@ -1,4 +1,10 @@
-import type { ChatMessage, EndpointAdapter, ModelInfo, StreamChatParams } from "./types";
+import type {
+  ChatMessage,
+  EndpointAdapter,
+  ModelInfo,
+  StreamChatParams,
+  StreamChatResult,
+} from "./types";
 
 import { parseSSE } from "@/lib/streaming/sse";
 
@@ -7,12 +13,15 @@ type AnthropicModelListResponse = {
 };
 
 type AnthropicStreamEvent =
-  | { type: "message_start" }
+  | {
+      type: "message_start";
+      message?: { id?: string; usage?: { input_tokens?: number; output_tokens?: number } };
+    }
   | { type: "content_block_start" }
   | { type: "content_block_delta"; delta?: { type?: string; text?: string } }
   | { type: "content_block_stop" }
-  | { type: "message_delta" }
-  | { type: "message_stop" }
+  | { type: "message_delta"; usage?: { output_tokens?: number } }
+  | { type: "message_stop"; usage?: { input_tokens?: number; output_tokens?: number } }
   | { type: "error"; error?: { message?: string } };
 
 function urlJoin(baseUrl: string, path: string): string {
@@ -74,7 +83,11 @@ export function createAnthropicAdapter(params: {
       temperature,
       maxTokens,
       signal,
-    }: StreamChatParams): AsyncGenerator<string, void, void> {
+    }: StreamChatParams): AsyncGenerator<string, StreamChatResult, void> {
+      let inputTokens: number | undefined = undefined;
+      let outputTokens: number | undefined = undefined;
+      let providerRequestId: string | undefined = undefined;
+
       const split = splitSystem(messages);
       const res = await fetch(urlJoin(baseUrl, "/v1/messages"), {
         method: "POST",
@@ -114,13 +127,56 @@ export function createAnthropicAdapter(params: {
           throw new Error(ev.error?.message || "Anthropic error");
         }
 
+        if (ev.type === "message_start") {
+          if (ev.message?.id) providerRequestId = providerRequestId ?? String(ev.message.id);
+          const it = Number(ev.message?.usage?.input_tokens);
+          const ot = Number(ev.message?.usage?.output_tokens);
+          if (Number.isFinite(it)) inputTokens = it;
+          if (Number.isFinite(ot)) outputTokens = ot;
+        }
+
         if (ev.type === "content_block_delta") {
           const deltaText = ev.delta?.text;
           if (deltaText) yield deltaText;
         }
 
-        if (ev.type === "message_stop") return;
+        if (ev.type === "message_delta") {
+          const ot = Number(ev.usage?.output_tokens);
+          if (Number.isFinite(ot)) outputTokens = ot;
+        }
+
+        if (ev.type === "message_stop") {
+          const it = Number(ev.usage?.input_tokens);
+          const ot = Number(ev.usage?.output_tokens);
+          if (Number.isFinite(it)) inputTokens = it;
+          if (Number.isFinite(ot)) outputTokens = ot;
+          const usage =
+            Number.isFinite(Number(inputTokens)) || Number.isFinite(Number(outputTokens))
+              ? {
+                  inputTokens,
+                  outputTokens,
+                  totalTokens:
+                    typeof inputTokens === "number" && typeof outputTokens === "number"
+                      ? inputTokens + outputTokens
+                      : undefined,
+                }
+              : undefined;
+          return { usage, finishReason: "stop", providerRequestId };
+        }
       }
+
+      const usage =
+        Number.isFinite(Number(inputTokens)) || Number.isFinite(Number(outputTokens))
+          ? {
+              inputTokens,
+              outputTokens,
+              totalTokens:
+                typeof inputTokens === "number" && typeof outputTokens === "number"
+                  ? inputTokens + outputTokens
+                  : undefined,
+            }
+          : undefined;
+      return { usage, providerRequestId };
     },
   };
 }

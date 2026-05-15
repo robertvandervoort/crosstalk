@@ -1,5 +1,3 @@
-import { describe, expect, it } from "vitest";
-
 import { computeSystemSummaryBudgets, selectAutoSummaryCutoffMessageId } from "./summarization";
 
 describe("summarization helpers", () => {

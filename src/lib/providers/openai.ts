@@ -8,6 +8,7 @@ export function createOpenAIAdapter(params: {
   return createOpenAICompatibleAdapter({
     baseUrl: "https://api.openai.com",
     apiKey: params.apiKey,
+    includeUsageInStream: true,
   });
 }
 

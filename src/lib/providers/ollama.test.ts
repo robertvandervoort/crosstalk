@@ -1,5 +1,3 @@
-import { beforeEach, afterEach, vi } from "vitest";
-
 import { createOllamaAdapter } from "./ollama";
 
 function streamFromString(input: string): ReadableStream<Uint8Array> {

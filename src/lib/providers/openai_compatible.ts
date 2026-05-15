@@ -1,4 +1,10 @@
-import type { EndpointAdapter, ModelInfo, StreamChatParams } from "./types";
+import type {
+  EndpointAdapter,
+  ModelInfo,
+  StreamChatParams,
+  StreamChatResult,
+  StreamChatUsage,
+} from "./types";
 
 import { parseSSE } from "@/lib/streaming/sse";
 
@@ -11,6 +17,12 @@ type OpenAIChatCompletionChunk = {
     delta?: { content?: string };
     finish_reason?: string | null;
   }>;
+  usage?: {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    total_tokens?: number;
+  };
+  id?: string;
   error?: { message?: string };
 };
 
@@ -26,8 +38,10 @@ function buildAuthHeaders(apiKey: string | null): HeadersInit {
 export function createOpenAICompatibleAdapter(params: {
   baseUrl: string;
   apiKey: string | null;
+  includeUsageInStream?: boolean;
 }): EndpointAdapter {
   const { baseUrl, apiKey } = params;
+  const includeUsageInStream = Boolean(params.includeUsageInStream);
 
   return {
     async listModels(signal?: AbortSignal): Promise<ModelInfo[]> {
@@ -59,7 +73,11 @@ export function createOpenAICompatibleAdapter(params: {
       temperature,
       maxTokens,
       signal,
-    }: StreamChatParams): AsyncGenerator<string, void, void> {
+    }: StreamChatParams): AsyncGenerator<string, StreamChatResult, void> {
+      let usage: StreamChatUsage | undefined = undefined;
+      let finishReason: string | undefined = undefined;
+      let providerRequestId: string | undefined = undefined;
+
       const res = await fetch(urlJoin(baseUrl, "/v1/chat/completions"), {
         method: "POST",
         headers: {
@@ -72,6 +90,7 @@ export function createOpenAICompatibleAdapter(params: {
           temperature,
           max_tokens: maxTokens,
           stream: true,
+          ...(includeUsageInStream ? { stream_options: { include_usage: true } } : {}),
         }),
         signal,
       });
@@ -84,7 +103,9 @@ export function createOpenAICompatibleAdapter(params: {
       }
 
       for await (const msg of parseSSE(res.body)) {
-        if (msg.data === "[DONE]") return;
+        if (msg.data === "[DONE]") {
+          return { usage, finishReason, providerRequestId };
+        }
 
         let chunk: OpenAIChatCompletionChunk;
         try {
@@ -97,12 +118,30 @@ export function createOpenAICompatibleAdapter(params: {
           throw new Error(chunk.error.message);
         }
 
+        if (chunk.id && !providerRequestId) providerRequestId = chunk.id;
+
+        if (chunk.usage) {
+          const pt = Number(chunk.usage.prompt_tokens);
+          const ct = Number(chunk.usage.completion_tokens);
+          const tt = Number(chunk.usage.total_tokens);
+          usage = {
+            inputTokens: Number.isFinite(pt) ? pt : undefined,
+            outputTokens: Number.isFinite(ct) ? ct : undefined,
+            totalTokens: Number.isFinite(tt) ? tt : undefined,
+          };
+        }
+
         const delta = chunk.choices?.[0]?.delta?.content;
         if (delta) yield delta;
 
         const finish = chunk.choices?.[0]?.finish_reason;
-        if (finish) return;
+        if (finish) {
+          finishReason = String(finish);
+          return { usage, finishReason, providerRequestId };
+        }
       }
+
+      return { usage, finishReason, providerRequestId };
     },
   };
 }

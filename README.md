@@ -30,6 +30,13 @@ The UI is served on **port 54321**.
 - Endpoint API keys are stored **encrypted at rest** (AES-256-GCM) using `CROSSTALK_ENCRYPTION_KEY` (provided via environment variable).
 - No secrets are committed to the repo.
 
+## Observability (OpenTelemetry)
+
+Crosstalk exports **traces, metrics, and logs** via OpenTelemetry (OTLP) and includes **AI/LLM-specific telemetry** (token usage, TTFT/latency, prompt/response OTEL logs correlated to spans).
+
+- Implementation guide: [`docs/observability-otel.md`](docs/observability-otel.md)
+- As-built snapshot (including observability section): [`docs/current-state.md`](docs/current-state.md)
+
 ## Quickstart (Docker Compose)
 1. Create a `.env` file (not committed). You can start from `env.example`:
 
