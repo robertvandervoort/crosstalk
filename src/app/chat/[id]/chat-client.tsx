@@ -3,9 +3,16 @@
 import * as React from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import rehypeRaw from "rehype-raw";
+import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 
 import { Button } from "@/components/ui/button";
-import { ParticipantsPanel, type ParticipantLists } from "./participants-panel";
+import { ConversationTitleEditor } from "@/components/conversation-title-editor";
+import {
+  ParticipantsPanel,
+  type AvailableParticipantsPageInfo,
+  type ParticipantLists,
+} from "./participants-panel";
 
 type DbMessage = {
   id: string;
@@ -14,6 +21,7 @@ type DbMessage = {
   role: "USER" | "ASSISTANT" | "SYSTEM";
   content: string;
   createdAt: string;
+  agent?: { name: string } | null;
 };
 
 type ScenarioPublic = {
@@ -25,6 +33,7 @@ type ScenarioPublic = {
 type ConversationPublic = {
   id: string;
   scenarioId: string | null;
+  title: string | null;
 };
 
 type AutopilotSettings = {
@@ -51,6 +60,7 @@ type RenderMessage = {
   key: string;
   role: "user" | "assistant" | "system";
   agentId: string | null;
+  agentName?: string | null;
   messageId?: string;
   createdAt?: string;
   content: string;
@@ -58,11 +68,92 @@ type RenderMessage = {
   error?: boolean;
 };
 
+const SUMMARY_DEBUG_INGEST_URL = process.env.NEXT_PUBLIC_SUMMARY_DEBUG_INGEST_URL;
+const AVAILABLE_PARTICIPANTS_PAGE_SIZE = 5;
+
+type ParticipantsResponse = ParticipantLists & { availablePage: AvailableParticipantsPageInfo };
+
+function normalizeMarkdownForDisplay(raw: string): string {
+  let s = String(raw ?? "");
+  // Repair a common model typo: `<br•` (missing closing '>') before bullets.
+  s = s.replace(/<br(?=\s*•)/gi, "<br>");
+  // Models sometimes emit `<br>` instead of newlines between Markdown table lines.
+  // Convert those *only* when the next non-space char starts a table row (`|`).
+  s = s.replace(/<br\s*\/?>\s*(?=\|)/gi, "\n");
+  // If the model inlined the header separator row without a newline, repair it:
+  // `| Topic | Key | |-----|-----|` -> `| Topic | Key |\n|-----|-----|`
+  s = s.replace(/\|\s*(?=\|[-:]{3,}\s*\|)/g, "|\n");
+
+  // Repair malformed table separator rows like `|-------||` that break GFM table parsing.
+  const lines = s.split(/\r?\n/);
+  const splitTableRow = (line: string): string[] => {
+    let t = line.trim();
+    if (t.startsWith("|")) t = t.slice(1);
+    if (t.endsWith("|")) t = t.slice(0, -1);
+    return t.split("|").map((c) => c.trim());
+  };
+  const isSeparatorRow = (line: string): boolean => {
+    const t = line.trim();
+    return t.includes("|") && t.includes("-") && /^[\s|:-]+$/.test(t);
+  };
+  const coerceSepCell = (cell: string): string => {
+    const c = cell.trim();
+    if (!c) return "---";
+    return /^:?-{3,}:?$/.test(c) ? c : "---";
+  };
+  for (let i = 0; i < lines.length - 1; i++) {
+    const header = lines[i];
+    const sep = lines[i + 1];
+    if (!header.includes("|") || !isSeparatorRow(sep)) continue;
+    const headerCells = splitTableRow(header);
+    if (headerCells.length < 2) continue;
+
+    const sepCells = splitTableRow(sep);
+    const fixed = Array.from({ length: headerCells.length }, (_, idx) =>
+      coerceSepCell(sepCells[idx] ?? ""),
+    );
+    lines[i + 1] = `|${fixed.join("|")}|`;
+  }
+  s = lines.join("\n");
+  return s;
+}
+
+const SANITIZE_SCHEMA = {
+  ...defaultSchema,
+  tagNames: Array.from(
+    new Set([
+      ...((defaultSchema as any).tagNames ?? []),
+      "br",
+      "table",
+      "thead",
+      "tbody",
+      "tr",
+      "th",
+      "td",
+    ]),
+  ).filter((t) => !["img", "video", "audio", "iframe", "object", "embed"].includes(String(t))),
+} as any;
+
+function ingestSummaryDebugEvent(payload: unknown) {
+  if (!SUMMARY_DEBUG_INGEST_URL) return;
+  try {
+    void fetch(SUMMARY_DEBUG_INGEST_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }).catch(() => {});
+  } catch {
+    // ignore
+  }
+}
+
 const MarkdownMessage = React.memo(function MarkdownMessage({ content }: { content: string }) {
+  const normalized = React.useMemo(() => normalizeMarkdownForDisplay(content), [content]);
   return (
     <div className="break-words text-sm leading-6">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
+        rehypePlugins={[rehypeRaw, [rehypeSanitize, SANITIZE_SCHEMA]]}
         components={{
           p: ({ children }) => <p className="my-2">{children}</p>,
           a: ({ children, href }) => (
@@ -132,7 +223,7 @@ const MarkdownMessage = React.memo(function MarkdownMessage({ content }: { conte
           },
         }}
       >
-        {content}
+        {normalized}
       </ReactMarkdown>
     </div>
   );
@@ -160,6 +251,7 @@ function toRenderMessages(db: DbMessage[]): RenderMessage[] {
     createdAt: m.createdAt,
     role: m.role === "USER" ? "user" : m.role === "ASSISTANT" ? "assistant" : "system",
     agentId: m.agentId,
+    agentName: m.agent?.name ? String(m.agent.name || "").trim() : null,
     content: m.content,
   }));
 }
@@ -176,8 +268,9 @@ const MessageBubble = React.memo(function MessageBubble(props: {
   const speakerLabel =
     m.role === "user"
       ? props.userName
-      : m.agentId
-        ? props.agentNameById[m.agentId] ?? "AI"
+      : m.role === "assistant"
+        ? (String(m.agentName || "").trim() ||
+          (m.agentId ? props.agentNameById[m.agentId] ?? "AI" : "AI"))
         : "System";
 
   return (
@@ -367,11 +460,24 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
 
   const [scenarios, setScenarios] = React.useState<ScenarioPublic[]>([]);
   const [scenarioId, setScenarioId] = React.useState<string | null>(null);
+  const [conversationTitle, setConversationTitle] = React.useState<string | null>(null);
+  const [conversationTitleAutoError, setConversationTitleAutoError] = React.useState<string | null>(
+    null,
+  );
+  const [leftPanelsCollapsed, setLeftPanelsCollapsed] = React.useState(false);
   const [participants, setParticipants] = React.useState<ParticipantLists>({
     active: [],
     available: [],
   });
+  const [availablePage, setAvailablePage] = React.useState<AvailableParticipantsPageInfo | null>(
+    null,
+  );
+  const availablePageRef = React.useRef<AvailableParticipantsPageInfo | null>(availablePage);
+  React.useEffect(() => {
+    availablePageRef.current = availablePage;
+  }, [availablePage]);
   const [participantsSaving, setParticipantsSaving] = React.useState(false);
+  const [participantsPaging, setParticipantsPaging] = React.useState(false);
   const [scenarioSaving, setScenarioSaving] = React.useState(false);
 
   const [input, setInput] = React.useState("");
@@ -393,7 +499,13 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
   const [summaryGenerating, setSummaryGenerating] = React.useState(false);
   const [summaryText, setSummaryText] = React.useState("");
   const [summaryError, setSummaryError] = React.useState<string | null>(null);
+  const [summaryLastPlanOnly, setSummaryLastPlanOnly] = React.useState(false);
+  const [summaryDebugEvents, setSummaryDebugEvents] = React.useState<any[]>([]);
   const [expandedSummaryIds, setExpandedSummaryIds] = React.useState<Record<string, boolean>>({});
+  const [summaryChunkCount, setSummaryChunkCount] = React.useState<number | null>(null);
+  const [summaryChunkIndex, setSummaryChunkIndex] = React.useState<number | null>(null);
+  const [summarySystemModel, setSummarySystemModel] = React.useState<string | null>(null);
+  const [summaryStartedAt, setSummaryStartedAt] = React.useState<number | null>(null);
   const summaryRunIdRef = React.useRef<string>("");
 
   const agentNameById = React.useMemo(() => {
@@ -403,10 +515,30 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
     return map;
   }, [participants.active, participants.available]);
 
+  const loadParticipantsPage = React.useCallback(
+    async (offset: number) => {
+      setParticipantsPaging(true);
+      setError(null);
+      try {
+        const data = await api<ParticipantsResponse>(
+          `/api/conversations/${conversationId}/participants?availableOffset=${offset}&availableLimit=${AVAILABLE_PARTICIPANTS_PAGE_SIZE}`,
+        );
+        setParticipants({ active: data.active, available: data.available });
+        setAvailablePage(data.availablePage ?? null);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Failed to load participants");
+      } finally {
+        setParticipantsPaging(false);
+      }
+    },
+    [conversationId],
+  );
+
   const refresh = React.useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
+      const participantsOffset = availablePageRef.current?.offset ?? 0;
       const [msgs, settings, parts, convo, scs] = await Promise.all([
         api<{ messages: DbMessage[] }>(`/api/conversations/${conversationId}/messages`),
         api<{
@@ -414,7 +546,9 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
           autopilot: AutopilotSettings;
           summaryDisplayMode?: SummaryDisplayMode;
         }>("/api/settings"),
-        api<ParticipantLists>(`/api/conversations/${conversationId}/participants`),
+        api<ParticipantsResponse>(
+          `/api/conversations/${conversationId}/participants?availableOffset=${participantsOffset}&availableLimit=${AVAILABLE_PARTICIPANTS_PAGE_SIZE}`,
+        ),
         api<{ conversation: ConversationPublic }>(`/api/conversations/${conversationId}`),
         api<{ scenarios: ScenarioPublic[] }>("/api/scenarios"),
       ]);
@@ -422,8 +556,11 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
       setUserName(settings.userName || "You");
       setAutopilotSettings(settings.autopilot);
       setSummaryDisplayMode(settings.summaryDisplayMode ?? "modal_only");
-      setParticipants(parts);
+      setParticipants({ active: parts.active, available: parts.available });
+      setAvailablePage(parts.availablePage ?? null);
       setScenarioId(convo.conversation.scenarioId ?? null);
+      setConversationTitle(convo.conversation.title ?? null);
+      setConversationTitleAutoError(null);
       setScenarios(scs.scenarios.filter((s) => s.enabled));
       // Load summaries for inline display mode.
       if (settings.summaryDisplayMode && settings.summaryDisplayMode !== "modal_only") {
@@ -471,27 +608,29 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
     const planOnly = Boolean(opts?.planOnly);
     setSummaryError(null);
     setSummaryText("");
+    setSummaryLastPlanOnly(planOnly);
+    setSummaryDebugEvents([]);
+    setSummaryChunkCount(null);
+    setSummaryChunkIndex(null);
+    setSummarySystemModel(null);
+    setSummaryStartedAt(Date.now());
     setSummaryGenerating(true);
     summaryRunIdRef.current = `summary_${Date.now()}`;
 
     // #region agent log summary (H3)
-    fetch("http://127.0.0.1:7242/ingest/c53b378c-df22-4c09-a7de-e530092bf135", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        runId: summaryRunIdRef.current,
-        hypothesisId: "H3_concurrent_or_double_start",
-        location: "src/app/chat/[id]/chat-client.tsx:summarizeNow:start",
-        message: "summarize_start",
-        data: {
-          conversationId,
-          planOnly,
-          running: runningRef.current,
-          hadExistingAbortController: Boolean(summaryAbortRef.current),
-        },
-        timestamp: Date.now(),
-      }),
-    }).catch(() => {});
+    ingestSummaryDebugEvent({
+      runId: summaryRunIdRef.current,
+      hypothesisId: "H3_concurrent_or_double_start",
+      location: "src/app/chat/[id]/chat-client.tsx:summarizeNow:start",
+      message: "summarize_start",
+      data: {
+        conversationId,
+        planOnly,
+        running: runningRef.current,
+        hadExistingAbortController: Boolean(summaryAbortRef.current),
+      },
+      timestamp: Date.now(),
+    });
     // #endregion
 
     // Abort any prior summary stream
@@ -539,36 +678,49 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
 
           if (event === "summary_delta") {
             setSummaryText((t) => t + String(data.delta ?? ""));
+          } else if (event === "summary_replace") {
+            setSummaryText(String(data.content ?? ""));
           } else if (event === "summary_debug") {
+            if (data?.event === "meta") {
+              const m = String(data?.systemModel ?? "").trim();
+              if (m) setSummarySystemModel(m);
+            } else if (data?.event === "chunk_plan") {
+              const n = Number(data?.chunkCount);
+              if (Number.isFinite(n) && n > 0) setSummaryChunkCount(n);
+            } else if (data?.event === "chunk_start") {
+              const idx = Number(data?.chunkIndex);
+              const cnt = Number(data?.chunkCount);
+              if (Number.isFinite(cnt) && cnt > 0) setSummaryChunkCount(cnt);
+              if (Number.isFinite(idx) && idx >= 0) setSummaryChunkIndex(idx);
+            } else if (data?.event === "done") {
+              setSummaryChunkIndex(null);
+            }
+            setSummaryDebugEvents((prev) => {
+              const next = [...prev, data];
+              return next.length > 200 ? next.slice(next.length - 200) : next;
+            });
             // #region agent log summary (H1/H2/H4/H5)
-            fetch("http://127.0.0.1:7242/ingest/c53b378c-df22-4c09-a7de-e530092bf135", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                runId: summaryRunIdRef.current,
-                hypothesisId: "H1_H2_H4_H5_summary_debug_events",
-                location: "src/app/chat/[id]/chat-client.tsx:summarizeNow:sse",
-                message: "summary_debug_event",
-                data: { conversationId, planOnly, event: data?.event, debug: data },
-                timestamp: Date.now(),
-              }),
-            }).catch(() => {});
+            ingestSummaryDebugEvent({
+              runId: summaryRunIdRef.current,
+              hypothesisId: "H1_H2_H4_H5_summary_debug_events",
+              location: "src/app/chat/[id]/chat-client.tsx:summarizeNow:sse",
+              message: "summary_debug_event",
+              data: { conversationId, planOnly, event: data?.event, debug: data },
+              timestamp: Date.now(),
+            });
             // #endregion
           } else if (event === "summary_error" || event === "error") {
             setSummaryError(String(data.message ?? "Summary failed"));
+            setSummaryChunkIndex(null);
             // #region agent log summary (H1/H2)
-            fetch("http://127.0.0.1:7242/ingest/c53b378c-df22-4c09-a7de-e530092bf135", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                runId: summaryRunIdRef.current,
-                hypothesisId: "H1_H2_summary_error",
-                location: "src/app/chat/[id]/chat-client.tsx:summarizeNow:sse",
-                message: "summary_error_event",
-                data: { conversationId, planOnly, error: data?.message ?? null, raw: data },
-                timestamp: Date.now(),
-              }),
-            }).catch(() => {});
+            ingestSummaryDebugEvent({
+              runId: summaryRunIdRef.current,
+              hypothesisId: "H1_H2_summary_error",
+              location: "src/app/chat/[id]/chat-client.tsx:summarizeNow:sse",
+              message: "summary_error_event",
+              data: { conversationId, planOnly, error: data?.message ?? null, raw: data },
+              timestamp: Date.now(),
+            });
             // #endregion
           } else if (event === "summary_finished") {
             // Refresh list to include the new summary
@@ -579,18 +731,14 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
             }
 
             // #region agent log summary (H3)
-            fetch("http://127.0.0.1:7242/ingest/c53b378c-df22-4c09-a7de-e530092bf135", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                runId: summaryRunIdRef.current,
-                hypothesisId: "H3_summary_finished",
-                location: "src/app/chat/[id]/chat-client.tsx:summarizeNow:sse",
-                message: "summary_finished_event",
-                data: { conversationId, planOnly, raw: data },
-                timestamp: Date.now(),
-              }),
-            }).catch(() => {});
+            ingestSummaryDebugEvent({
+              runId: summaryRunIdRef.current,
+              hypothesisId: "H3_summary_finished",
+              location: "src/app/chat/[id]/chat-client.tsx:summarizeNow:sse",
+              message: "summary_finished_event",
+              data: { conversationId, planOnly, raw: data },
+              timestamp: Date.now(),
+            });
             // #endregion
           }
         }
@@ -610,6 +758,10 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
 
   const isUsersTurn = !running;
   const actionLabel = input.trim() ? "Send" : "Skip";
+  const hasUserMessage = React.useMemo(
+    () => messages.some((m) => m.role === "user" && m.content.trim().length > 0),
+    [messages],
+  );
 
   React.useEffect(() => {
     if (!autopilot) return;
@@ -763,6 +915,13 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
             appendDelta(String(data.agentId), String(data.delta ?? ""));
           } else if (event === "agent_finished") {
             finishAgent(String(data.agentId));
+          } else if (event === "conversation_titled") {
+            const title = String(data.title ?? "").trim();
+            setConversationTitle(title || null);
+            if (title) setConversationTitleAutoError(null);
+          } else if (event === "conversation_title_error") {
+            const msg = String(data.message ?? "").trim() || "Auto-title failed";
+            setConversationTitleAutoError(msg);
           } else if (event === "autopilot_stopped") {
             // Disable autopilot immediately so it can't auto-restart.
             autopilotRef.current = false;
@@ -824,13 +983,22 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
       }
 
       // Sync from DB at the end to ensure persisted history matches client view.
-      const latest = await api<{ messages: DbMessage[] }>(
-        `/api/conversations/${conversationId}/messages`,
-      );
+      const [latest, latestConvo] = await Promise.all([
+        api<{ messages: DbMessage[] }>(`/api/conversations/${conversationId}/messages`),
+        api<{ conversation: ConversationPublic }>(`/api/conversations/${conversationId}`),
+      ]);
       setMessages((prev) => {
         const transientErrors = prev.filter((m) => m.error);
         return [...toRenderMessages(latest.messages), ...transientErrors];
       });
+      {
+        const nextTitle = latestConvo.conversation.title ?? null;
+        setConversationTitle(nextTitle);
+        const normalized = String(nextTitle ?? "").trim();
+        if (normalized && normalized.toLowerCase() !== "untitled") {
+          setConversationTitleAutoError(null);
+        }
+      }
     } catch (e) {
       // `stop()` aborts the client-side stream to return control immediately; don't show this as an error.
       if ((e as any)?.name === "AbortError") return;
@@ -1070,7 +1238,12 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
   }, []);
 
   return (
-    <div className="grid gap-4 lg:grid-cols-[360px_1fr]">
+    <div
+      className={[
+        "grid gap-4 transition-all duration-200",
+        leftPanelsCollapsed ? "lg:grid-cols-[56px_1fr]" : "lg:grid-cols-[360px_1fr]",
+      ].join(" ")}
+    >
       {autopilotNotice ? (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4"
@@ -1159,6 +1332,15 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
                     variant="secondary"
                     size="sm"
                     type="button"
+                    onClick={() => abortActiveSummaryStream()}
+                    disabled={!summaryGenerating}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    type="button"
                     onClick={() => {
                       setSummaryOpen(false);
                       setSummaryError(null);
@@ -1178,15 +1360,68 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
                 </div>
               ) : null}
 
+              {summaryGenerating && !summaryError ? (
+                <div className="mt-4 rounded-lg border border-white/10 bg-black/10 p-3 text-xs text-white/70">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-white/80">Working…</span>
+                    {summarySystemModel ? (
+                      <span className="rounded-full border border-white/10 bg-black/20 px-2 py-0.5 text-[11px] text-white/70">
+                        {summarySystemModel}
+                      </span>
+                    ) : null}
+                    {summaryChunkCount ? (
+                      <span className="rounded-full border border-white/10 bg-black/20 px-2 py-0.5 text-[11px] text-white/70">
+                        {summaryChunkIndex !== null
+                          ? `Chunk ${summaryChunkIndex + 1}/${summaryChunkCount}`
+                          : `Chunks: ${summaryChunkCount}`}
+                      </span>
+                    ) : null}
+                    {summaryStartedAt ? (
+                      <span className="text-[11px] text-white/50">
+                        {Math.max(0, Math.floor((Date.now() - summaryStartedAt) / 1000))}s elapsed
+                      </span>
+                    ) : null}
+                  </div>
+                  {!summaryText ? (
+                    <div className="mt-2 text-[11px] text-white/50">
+                      Tip: for long chats, the summary text may only appear near the end of the run.
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
               {summaryText ? (
                 <div className="mt-4 rounded-lg border border-white/10 bg-black/20 p-3">
                   <div className="mb-2 flex items-center justify-between">
                     <div className="text-xs text-white/60">
-                      Latest generated summary {summaryGenerating ? "(streaming)" : ""}
+                      {summaryLastPlanOnly ? "Plan-only output" : "Latest generated summary"}{" "}
+                      {summaryGenerating ? "(streaming)" : ""}
                     </div>
                   </div>
                   <MarkdownMessage content={summaryText} />
                 </div>
+              ) : null}
+
+              {summaryDebugEvents.length ? (
+                <details
+                  className="mt-4 rounded-lg border border-white/10 bg-black/10 p-3"
+                  open={summaryLastPlanOnly}
+                >
+                  <summary className="cursor-pointer text-xs text-white/60">
+                    Debug events ({summaryDebugEvents.length})
+                  </summary>
+                  <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words text-[11px] leading-4 text-white/80">
+                    {summaryDebugEvents
+                      .map((e) => {
+                        try {
+                          return JSON.stringify(e);
+                        } catch {
+                          return String(e);
+                        }
+                      })
+                      .join("\n")}
+                  </pre>
+                </details>
               ) : null}
 
               <div className="mt-5 border-t border-white/10 pt-4">
@@ -1238,107 +1473,225 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
         </div>
       ) : null}
 
-      <aside className="space-y-4">
-        <div className="rounded-xl border border-white/10 bg-white/5 p-4">
-          <div className="flex items-start justify-between gap-3">
-            <div className="space-y-1">
-              <div className="text-sm font-semibold">Scenario</div>
-              <div className="text-xs text-white/60">
-                Sets the shared context for all agents.
+      <aside
+        className={leftPanelsCollapsed ? "flex flex-col items-center" : "space-y-4"}
+        aria-label="Left side panels"
+      >
+        {leftPanelsCollapsed ? (
+          <div className="rounded-xl border border-white/10 bg-white/5 p-2">
+            <div className="flex flex-col items-center gap-2">
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-10 w-10 border border-white/10 bg-black/20 px-0"
+                title="Expand panels"
+                aria-label="Expand panels"
+                onClick={() => setLeftPanelsCollapsed(false)}
+              >
+                <span className="text-lg leading-none">›</span>
+              </Button>
+
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-10 w-10 border border-white/10 bg-black/20 px-0"
+                title="Scenario"
+                aria-label="Scenario"
+                onClick={() => setLeftPanelsCollapsed(false)}
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className="h-5 w-5"
+                  aria-hidden="true"
+                >
+                  <path d="M4 19.5V5a2 2 0 0 1 2-2h14v18H6a2 2 0 0 0-2 2.5Z" />
+                  <path d="M8 3v18" />
+                </svg>
+              </Button>
+
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-10 w-10 border border-white/10 bg-black/20 px-0"
+                title="Participants"
+                aria-label="Participants"
+                onClick={() => setLeftPanelsCollapsed(false)}
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className="h-5 w-5"
+                  aria-hidden="true"
+                >
+                  <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                  <circle cx="9" cy="7" r="4" />
+                  <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+                  <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+                </svg>
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="rounded-xl border border-white/10 bg-white/5 p-2">
+              <div className="flex justify-end">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-10 w-10 border border-white/10 bg-black/20 px-0"
+                  title="Collapse panels"
+                  aria-label="Collapse panels"
+                  onClick={() => setLeftPanelsCollapsed(true)}
+                >
+                  <span className="text-lg leading-none">‹</span>
+                </Button>
+              </div>
+
+              <div className="mt-2 space-y-4">
+                <div className="rounded-xl border border-white/10 bg-white/5 p-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="text-sm font-semibold">Scenario</div>
+                      <div className="text-xs text-white/60">
+                        Sets the shared context for all agents.
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="mt-3 grid gap-2">
+                    <select
+                      className="h-10 w-full rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30 disabled:opacity-60"
+                      value={scenarioId ?? ""}
+                      disabled={scenarioSaving || running}
+                      onChange={async (e) => {
+                        const next = e.target.value || null;
+                        setScenarioSaving(true);
+                        setError(null);
+                        setScenarioId(next);
+                        try {
+                          await api<{ conversation: ConversationPublic }>(
+                            `/api/conversations/${conversationId}`,
+                            {
+                              method: "PATCH",
+                              body: JSON.stringify({ scenarioId: next }),
+                            },
+                          );
+                        } catch (err) {
+                          setError(err instanceof Error ? err.message : "Failed to set scenario");
+                          // reload server state if it failed
+                          try {
+                            const convo = await api<{ conversation: ConversationPublic }>(
+                              `/api/conversations/${conversationId}`,
+                            );
+                            setScenarioId(convo.conversation.scenarioId ?? null);
+                            setConversationTitle(convo.conversation.title ?? null);
+                          } catch {
+                            // ignore
+                          }
+                        } finally {
+                          setScenarioSaving(false);
+                        }
+                      }}
+                    >
+                      <option value="">(none)</option>
+                      {scenarios.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.scenarioName}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="text-[11px] text-white/50">
+                      {scenarioSaving
+                        ? "Saving…"
+                        : running
+                          ? "Applies next turn"
+                          : "Applies immediately"}
+                    </div>
+                  </div>
+                </div>
+
+                <ParticipantsPanel
+                  data={participants}
+                  saving={participantsSaving || participantsPaging}
+                  onChange={setParticipants}
+                  onSave={async (next) => {
+                    setParticipantsSaving(true);
+                    setError(null);
+                    try {
+                      const offset = availablePageRef.current?.offset ?? 0;
+                      const data = await api<ParticipantsResponse>(
+                        `/api/conversations/${conversationId}/participants?availableOffset=${offset}&availableLimit=${AVAILABLE_PARTICIPANTS_PAGE_SIZE}`,
+                        {
+                          method: "PUT",
+                          body: JSON.stringify({
+                            activeAgentIds: next.active.map((p) => p.agentId),
+                          }),
+                        },
+                      );
+                      setParticipants({ active: data.active, available: data.available });
+                      setAvailablePage(data.availablePage ?? null);
+                    } catch (e) {
+                      setError(e instanceof Error ? e.message : "Failed to save participants");
+                      // Reload server state so client doesn't drift.
+                      try {
+                        const offset = availablePageRef.current?.offset ?? 0;
+                        const data = await api<ParticipantsResponse>(
+                          `/api/conversations/${conversationId}/participants?availableOffset=${offset}&availableLimit=${AVAILABLE_PARTICIPANTS_PAGE_SIZE}`,
+                        );
+                        setParticipants({ active: data.active, available: data.available });
+                        setAvailablePage(data.availablePage ?? null);
+                      } catch {
+                        // ignore
+                      }
+                    } finally {
+                      setParticipantsSaving(false);
+                    }
+                  }}
+                  availablePage={availablePage}
+                  onAvailablePageChange={(nextOffset) => void loadParticipantsPage(nextOffset)}
+                  collapseAvailableByDefault={hasUserMessage && participants.active.length > 0}
+                />
               </div>
             </div>
-          </div>
-
-          <div className="mt-3 grid gap-2">
-            <select
-              className="h-10 w-full rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30 disabled:opacity-60"
-              value={scenarioId ?? ""}
-              disabled={scenarioSaving || running}
-              onChange={async (e) => {
-                const next = e.target.value || null;
-                setScenarioSaving(true);
-                setError(null);
-                setScenarioId(next);
-                try {
-                  await api<{ conversation: ConversationPublic }>(
-                    `/api/conversations/${conversationId}`,
-                    {
-                      method: "PATCH",
-                      body: JSON.stringify({ scenarioId: next }),
-                    },
-                  );
-                } catch (err) {
-                  setError(err instanceof Error ? err.message : "Failed to set scenario");
-                  // reload server state if it failed
-                  try {
-                    const convo = await api<{ conversation: ConversationPublic }>(
-                      `/api/conversations/${conversationId}`,
-                    );
-                    setScenarioId(convo.conversation.scenarioId ?? null);
-                  } catch {
-                    // ignore
-                  }
-                } finally {
-                  setScenarioSaving(false);
-                }
-              }}
-            >
-              <option value="">(none)</option>
-              {scenarios.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.scenarioName}
-                </option>
-              ))}
-            </select>
-            <div className="text-[11px] text-white/50">
-              {scenarioSaving ? "Saving…" : running ? "Applies next turn" : "Applies immediately"}
-            </div>
-          </div>
-        </div>
-
-        <ParticipantsPanel
-          data={participants}
-          saving={participantsSaving}
-          onChange={setParticipants}
-          onSave={async (next) => {
-            setParticipantsSaving(true);
-            setError(null);
-            try {
-              await api<ParticipantLists>(`/api/conversations/${conversationId}/participants`, {
-                method: "PUT",
-                body: JSON.stringify({
-                  activeAgentIds: next.active.map((p) => p.agentId),
-                  availableAgentIds: next.available.map((p) => p.agentId),
-                }),
-              });
-            } catch (e) {
-              setError(e instanceof Error ? e.message : "Failed to save participants");
-              // Reload server state so client doesn't drift.
-              try {
-                const parts = await api<ParticipantLists>(
-                  `/api/conversations/${conversationId}/participants`,
-                );
-                setParticipants(parts);
-              } catch {
-                // ignore
-              }
-            } finally {
-              setParticipantsSaving(false);
-            }
-          }}
-        />
+          </>
+        )}
       </aside>
 
-      <div className="space-y-4">
+      <div className="min-w-0 space-y-4">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="space-y-1">
-          <h1 className="text-2xl font-semibold tracking-tight">Chat</h1>
+        <div className="min-w-0 flex-1 space-y-1">
+          <ConversationTitleEditor
+            conversationId={conversationId}
+            title={conversationTitle}
+            onTitleChange={setConversationTitle}
+            disabled={loading || running}
+            displayAs="h1"
+            displayMode="wrap"
+            displayClassName="text-lg font-semibold leading-snug tracking-tight sm:text-xl"
+          />
           <p className="text-sm text-white/70">
             Conversation: <span className="font-mono text-white/80">{conversationId}</span>
           </p>
+          {conversationTitleAutoError ? (
+            <p className="text-xs text-amber-200/90">
+              Auto-title didn’t run: {conversationTitleAutoError}{" "}
+              <a className="underline" href="/settings/endpoints">
+                (System Endpoint settings)
+              </a>
+            </p>
+          ) : null}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="shrink-0 flex flex-wrap items-center gap-2">
           <label className="flex items-center gap-2 rounded-md border border-white/10 bg-white/5 px-3 py-2 text-sm">
             <input
               type="checkbox"
@@ -1362,6 +1715,8 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
               setSummaryOpen(true);
               setSummaryError(null);
               setSummaryText("");
+              setSummaryLastPlanOnly(false);
+              setSummaryDebugEvents([]);
               void refreshSummaries();
             }}
             disabled={loading}

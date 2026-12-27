@@ -3,7 +3,7 @@ import { SpanStatusCode, trace } from "@opentelemetry/api";
 
 import { prisma } from "@/lib/db";
 import { createAdapterForEndpoint } from "@/lib/providers";
-import type { ChatMessage } from "@/lib/providers/types";
+import type { ChatMessage, StreamChatParams } from "@/lib/providers/types";
 import { estimateTokensForMessages, estimateTokensForText } from "@/lib/llm/context";
 import { getSystemEndpointSettings, getUserName } from "@/lib/repos/appSettings";
 import { getEndpointForUse } from "@/lib/repos/endpoints";
@@ -19,6 +19,7 @@ import {
   recordLlmMetrics,
   sha256Hex,
   truncateText,
+  type ConsumedStream,
 } from "@/lib/observability/llm";
 
 export type SummaryTrigger = "MANUAL" | "AUTO";
@@ -29,6 +30,7 @@ export type GenerateSummaryParams = {
   trigger: SummaryTrigger;
   signal?: AbortSignal;
   onDelta?: (delta: string) => void;
+  onReplace?: (content: string) => void;
   onDebugEvent?: (event: SummaryDebugEvent) => void;
   planOnly?: boolean;
 };
@@ -96,6 +98,16 @@ export type SummaryDebugEvent =
       outputChars: number;
     }
   | {
+      event: "chunk_retry_split";
+      conversationId: string;
+      upToMessageId: string;
+      chunkIndex: number;
+      chunkCount: number;
+      timedOutAfterMs: number;
+      newSubChunkCount: number;
+      newTokenLimit: number;
+    }
+  | {
       event: "done";
       conversationId: string;
       upToMessageId: string;
@@ -109,6 +121,66 @@ export type SummaryDebugEvent =
 // can become unstable with repeated very-long-context requests on some GPUs/drivers.
 const DEFAULT_CHUNK_TOKEN_LIMIT = 6_000;
 const MAX_SAFE_CHUNK_TOKEN_LIMIT = 12_000;
+const DEFAULT_CHUNK_TIMEOUT_MS = 90_000;
+
+class SummaryChunkTimeoutError extends Error {
+  timeoutMs: number;
+  constructor(timeoutMs: number) {
+    super(`Chunk timed out after ${Math.ceil(timeoutMs / 1000)}s`);
+    this.name = "SummaryChunkTimeoutError";
+    this.timeoutMs = timeoutMs;
+  }
+}
+
+async function runStreamChatWithTimeout(params: {
+  adapter: ReturnType<typeof createAdapterForEndpoint>;
+  request: StreamChatParams;
+  timeoutMs: number;
+  signal?: AbortSignal;
+  onDelta?: (delta: string) => void;
+}): Promise<ConsumedStream> {
+  const { adapter, request, timeoutMs, signal, onDelta } = params;
+
+  const ac = new AbortController();
+  let timedOut = false;
+
+  if (signal) {
+    if (signal.aborted) {
+      ac.abort(signal.reason ?? "aborted");
+    } else {
+      signal.addEventListener("abort", () => ac.abort(signal.reason ?? "aborted"), { once: true });
+    }
+  }
+
+  const timeout = Math.max(0, Math.floor(timeoutMs));
+  const t =
+    timeout > 0
+      ? setTimeout(() => {
+          timedOut = true;
+          try {
+            ac.abort("timeout");
+          } catch {
+            // ignore
+          }
+        }, timeout)
+      : null;
+
+  try {
+    const consumed = await consumeStreamChat(
+      adapter.streamChat({ ...request, signal: ac.signal }),
+      { onDelta, signal: ac.signal },
+    );
+    // On abort, consumeStreamChat can return partial output instead of throwing.
+    // Never let that partial text pass for a finished response.
+    if (ac.signal.aborted) throw new Error("aborted");
+    return consumed;
+  } catch (err) {
+    if (timedOut) throw new SummaryChunkTimeoutError(timeout);
+    throw err;
+  } finally {
+    if (t) clearTimeout(t);
+  }
+}
 
 function computeMaxSummaryTokens(params: {
   minAgentContextWindowTokens: number | null;
@@ -184,8 +256,113 @@ function buildSummarySystemPrompt(maxOutputTokens: number): string {
     "- Preserve important numbers, equations, units, and definitions if present.",
     "- Include open questions and the most likely next steps.",
     "- Do not roleplay; do not invent facts not present in the transcript.",
+    "- Output format: GitHub-flavored Markdown (GFM).",
+    "- Do NOT output HTML tags (no `<table>`, `<p>`, etc).",
+    "- If you include a table, use Markdown pipe-table syntax with a header separator row.",
     `- Keep the summary concise and information-dense. Target <= ~${maxOutputTokens} tokens of output.`,
   ].join("\n");
+}
+
+function buildTitleSystemPrompt(): string {
+  return [
+    "You are a summarization utility for a multi-agent conversation.",
+    "Write EXACTLY ONE sentence that can be used as the chat title.",
+    "",
+    "Requirements:",
+    "- Output exactly one sentence (no more).",
+    "- No newlines.",
+    "- No surrounding quotes.",
+    "- Be specific; avoid generic filler like 'A conversation about...'.",
+    "- Do not invent facts not present in the transcript.",
+    "- Do NOT output HTML.",
+    "- Prefer <= 140 characters.",
+    "Return ONLY the sentence.",
+  ].join("\n");
+}
+
+function coerceSingleSentence(raw: string): string {
+  let s = String(raw ?? "").trim();
+  if (!s) return "";
+
+  // One line, normalized whitespace.
+  s = s.replace(/\r?\n+/g, " ").replace(/\s+/g, " ").trim();
+
+  // Strip common wrappers/prefixes.
+  s = s.replace(/^["'“”‘’`]+/, "").replace(/["'“”‘’`]+$/, "").trim();
+  s = s.replace(/^title\s*:\s*/i, "").replace(/^summary\s*:\s*/i, "").trim();
+  s = s.replace(/^[-*]\s+/, "").trim();
+  if (!s) return "";
+
+  const abbrevAtEnd = [
+    /\bvs\.$/i,
+    /\b(?:e\.g|i\.e)\.$/i,
+    /\b(?:mr|mrs|ms|dr|prof|sr|jr|st)\.$/i,
+  ];
+  const endsWithAbbrev = (t: string) => abbrevAtEnd.some((re) => re.test(t));
+
+  // If multiple sentences are present, keep only the first.
+  //
+  // We intentionally avoid splitting on common abbreviations like "vs." or "Dr." because those
+  // are frequent in titles and would truncate the sentence incorrectly.
+  const candidates: number[] = [];
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch !== "." && ch !== "!" && ch !== "?") continue;
+    const rest = s.slice(i + 1);
+    if (/^\s+[A-Z0-9]/.test(rest)) candidates.push(i);
+  }
+  for (const idx of candidates) {
+    const prefix = s.slice(0, idx + 1).trim();
+    const suffix = s.slice(idx + 1).trim();
+    if (!suffix) continue;
+    if (prefix.length < 12) continue;
+    if (endsWithAbbrev(prefix)) continue;
+    return prefix;
+  }
+
+  return s.trim();
+}
+
+export function normalizeSummaryMarkdown(raw: string): string {
+  let s = String(raw ?? "");
+  if (!s) return "";
+
+  // Repair a common model typo: `<br•` (missing closing '>') before bullets.
+  s = s.replace(/<br(?=\s*•)/gi, "<br>");
+
+  // Repair malformed table separator rows like `|-------||` that break GFM table parsing.
+  const lines = s.split(/\r?\n/);
+  const splitTableRow = (line: string): string[] => {
+    let t = line.trim();
+    if (t.startsWith("|")) t = t.slice(1);
+    if (t.endsWith("|")) t = t.slice(0, -1);
+    return t.split("|").map((c) => c.trim());
+  };
+  const isSeparatorRow = (line: string): boolean => {
+    const t = line.trim();
+    return t.includes("|") && t.includes("-") && /^[\s|:-]+$/.test(t);
+  };
+  const coerceSepCell = (cell: string): string => {
+    const c = cell.trim();
+    if (!c) return "---";
+    return /^:?-{3,}:?$/.test(c) ? c : "---";
+  };
+  for (let i = 0; i < lines.length - 1; i++) {
+    const header = lines[i]!;
+    const sep = lines[i + 1]!;
+    if (!header.includes("|") || !isSeparatorRow(sep)) continue;
+    const headerCells = splitTableRow(header);
+    if (headerCells.length < 2) continue;
+
+    const sepCells = splitTableRow(sep);
+    const fixed = Array.from({ length: headerCells.length }, (_, idx) =>
+      coerceSepCell(sepCells[idx] ?? ""),
+    );
+    lines[i + 1] = `|${fixed.join("|")}|`;
+  }
+  s = lines.join("\n");
+
+  return s;
 }
 
 function labelForAssistant(params: {
@@ -375,6 +552,7 @@ export async function generateConversationSummary({
   trigger,
   signal,
   onDelta,
+  onReplace,
   onDebugEvent,
   planOnly,
 }: GenerateSummaryParams): Promise<GenerateSummaryResult> {
@@ -411,7 +589,7 @@ export async function generateConversationSummary({
     conversationId,
     upToMessageId,
   });
-  if (existing) {
+  if (existing && !planOnly) {
     return {
       content: existing.content,
       systemEndpointId: systemSettings.endpointId,
@@ -584,219 +762,247 @@ export async function generateConversationSummary({
   const llmTracer = trace.getTracer("crosstalk.llm", "1");
 
   for (let i = 0; i < chunks.length; i++) {
-    const isLast = i === chunks.length - 1;
-    const transcriptChunk = chunks[i]!;
+    const originalIsLast = i === chunks.length - 1;
 
-    const userContent = [
-      runningSummary
-        ? `Previous summary:\n${runningSummary}`
-        : "Previous summary:\n(none)",
-      "",
-      "New transcript:\n" + transcriptChunk,
-      "",
-      "Write an updated summary that incorporates the new transcript. Return ONLY the summary text.",
-    ].join("\n");
+    let parts: Array<{ text: string; splitDepth: number }> = [{ text: chunks[i]!, splitDepth: 0 }];
+    while (parts.length) {
+      const part = parts.shift()!;
+      const isLast = originalIsLast && parts.length === 0;
+      const transcriptChunk = part.text;
 
-    const prompt: ChatMessage[] = [
-      { role: "system", content: buildSummarySystemPrompt(maxOutputTokens) },
-      { role: "user", content: userContent },
-    ];
+      const userContent = [
+        runningSummary ? `Previous summary:\n${runningSummary}` : "Previous summary:\n(none)",
+        "",
+        "New transcript:\n" + transcriptChunk,
+        "",
+        "Write an updated summary that incorporates the new transcript. Return ONLY the summary text.",
+      ].join("\n");
 
-    onDebugEvent?.({
-      event: "chunk_start",
-      conversationId,
-      upToMessageId,
-      chunkIndex: i,
-      chunkCount: chunks.length,
-      chunkChars: transcriptChunk.length,
-      chunkTokenEstimate: estimateTokensForText(transcriptChunk),
-      userPromptChars: userContent.length,
-      runningSummaryChars: runningSummary.length,
-      maxOutputTokens,
-      maxOutputTokensThisChunk: isLast ? maxOutputTokens : intermediateMaxOutputTokens,
-      systemModel,
-    });
+      const prompt: ChatMessage[] = [
+        { role: "system", content: buildSummarySystemPrompt(maxOutputTokens) },
+        { role: "user", content: userContent },
+      ];
+      const maxOutputTokensThisChunk = isLast ? maxOutputTokens : intermediateMaxOutputTokens;
 
-    const startedAt = Date.now();
+      onDebugEvent?.({
+        event: "chunk_start",
+        conversationId,
+        upToMessageId,
+        chunkIndex: i,
+        chunkCount: chunks.length,
+        chunkChars: transcriptChunk.length,
+        chunkTokenEstimate: estimateTokensForText(transcriptChunk),
+        userPromptChars: userContent.length,
+        runningSummaryChars: runningSummary.length,
+        maxOutputTokens,
+        maxOutputTokensThisChunk,
+        systemModel,
+      });
 
-    const identity = {
-      operation: "summary" as const,
-      conversationId,
-      agentName: "System",
-      endpointId: endpointMeta?.id ?? systemSettings.endpointId,
-      endpointName: endpointMeta?.name ?? endpointMeta?.id ?? systemSettings.endpointId,
-      endpointProviderType: endpointMeta?.providerType ?? "",
-      model: systemModel,
-    };
-    const estimatedInputTokens = estimateTokensForMessages(prompt).totalTokens;
+      const startedAt = Date.now();
 
-    const out = await llmTracer.startActiveSpan(
-      "crosstalk.llm.chat",
-      {
-        attributes: {
-          "crosstalk.operation": "summary",
-          "crosstalk.conversation.id": conversationId,
-          "crosstalk.endpoint.id": identity.endpointId,
-          "crosstalk.endpoint.name": identity.endpointName,
-          "crosstalk.endpoint.provider_type": identity.endpointProviderType ?? "",
-          "crosstalk.agent.name": identity.agentName,
-          "gen_ai.request.model": identity.model,
-          "crosstalk.summary.trigger": trigger,
-          "crosstalk.summary.up_to_message_id": upToMessageId,
-          "crosstalk.summary.chunk_index": i,
-          "crosstalk.summary.chunk_count": chunks.length,
-          "crosstalk.estimated_input_tokens": estimatedInputTokens,
-        },
-      },
-      async (span) => {
-        try {
-          const mode = includeChatInSpanEventsMode();
-          if (mode !== "off") {
-            const maxChars =
-              mode === "preview"
-                ? Math.min(512, chatPayloadMaxChars())
-                : chatPayloadMaxChars();
-            const promptJson = JSON.stringify(prompt);
-            const tp = truncateText(promptJson, maxChars);
-            span.addEvent("crosstalk.llm.prompt_preview", {
-              "crosstalk.preview.truncated": tp.truncated,
-              "crosstalk.preview.text": tp.text,
-              "crosstalk.prompt.sha256": sha256Hex(promptJson),
-            });
-          }
+      const identity = {
+        operation: "summary" as const,
+        conversationId,
+        agentName: "System",
+        endpointId: endpointMeta?.id ?? systemSettings.endpointId,
+        endpointName: endpointMeta?.name ?? endpointMeta?.id ?? systemSettings.endpointId,
+        endpointProviderType: endpointMeta?.providerType ?? "",
+        model: systemModel,
+      };
+      const estimatedInputTokens = estimateTokensForMessages(prompt).totalTokens;
 
-          emitLlmPromptLog({
-            identity,
-            messages: prompt,
-            estimatedInputTokens,
-            trimmed: false,
-          });
-
-          const consumed = await consumeStreamChat(
-            adapter!.streamChat({
-              model: systemModel,
-              messages: prompt,
-              temperature: 0.2,
-              maxTokens: isLast ? maxOutputTokens : intermediateMaxOutputTokens,
-              signal,
-            }),
-            {
-              onDelta: isLast && onDelta ? onDelta : undefined,
-              signal,
-            },
-          );
-
-          if (signal?.aborted) {
-            span.setAttribute("crosstalk.run.stopped", true);
-            span.setStatus({ code: SpanStatusCode.ERROR, message: "aborted" });
-            throw new Error("aborted");
-          }
-
-          const next = String(consumed.output ?? "").trim();
-          if (!next) throw new Error("Summary model returned empty output");
-
-          const tokens = computeTokenCounts({
-            estimatedInputTokens,
-            outputText: next,
-            reportedUsage: consumed.result.usage,
-          });
-
-          span.setAttribute("crosstalk.llm.delta_count", consumed.deltaCount);
-          span.setAttribute("crosstalk.llm.duration_ms", consumed.durationMs);
-          if (typeof consumed.timeToFirstTokenMs === "number") {
-            span.setAttribute("crosstalk.llm.time_to_first_token_ms", consumed.timeToFirstTokenMs);
-          }
-          if (consumed.result.finishReason) {
-            span.setAttribute("gen_ai.response.finish_reason", consumed.result.finishReason);
-          }
-          if (consumed.result.providerRequestId) {
-            span.setAttribute("crosstalk.provider.request_id", consumed.result.providerRequestId);
-          }
-          span.setAttribute("crosstalk.response.sha256", sha256Hex(next));
-
-          if (tokens.inputTokens) {
-            span.setAttribute("gen_ai.usage.input_tokens", tokens.inputTokens.value);
-            span.setAttribute("crosstalk.token_source.input", tokens.inputTokens.source);
-          }
-          if (tokens.outputTokens) {
-            span.setAttribute("gen_ai.usage.output_tokens", tokens.outputTokens.value);
-            span.setAttribute("crosstalk.token_source.output", tokens.outputTokens.source);
-          }
-          if (tokens.totalTokens) {
-            span.setAttribute("gen_ai.usage.total_tokens", tokens.totalTokens.value);
-            span.setAttribute("crosstalk.token_source.total", tokens.totalTokens.source);
-          }
-
+      let nextRaw: string;
+      try {
+        // One span per attempt: a timed-out chunk and its split retries are separate LLM calls.
+        nextRaw = await llmTracer.startActiveSpan(
+          "crosstalk.llm.chat",
           {
-            const mode = includeChatInSpanEventsMode();
-            if (mode !== "off") {
-              const maxChars =
-                mode === "preview"
-                  ? Math.min(512, chatPayloadMaxChars())
-                  : chatPayloadMaxChars();
-              const tr = truncateText(next, maxChars);
-              span.addEvent("crosstalk.llm.response_preview", {
-                "crosstalk.preview.truncated": tr.truncated,
-                "crosstalk.preview.text": tr.text,
-                "crosstalk.response.sha256": sha256Hex(next),
+            attributes: {
+              "crosstalk.operation": "summary",
+              "crosstalk.conversation.id": conversationId,
+              "crosstalk.endpoint.id": identity.endpointId,
+              "crosstalk.endpoint.name": identity.endpointName,
+              "crosstalk.endpoint.provider_type": identity.endpointProviderType,
+              "crosstalk.agent.name": identity.agentName,
+              "gen_ai.request.model": identity.model,
+              "crosstalk.summary.trigger": trigger,
+              "crosstalk.summary.up_to_message_id": upToMessageId,
+              "crosstalk.summary.chunk_index": i,
+              "crosstalk.summary.chunk_count": chunks.length,
+              "crosstalk.summary.split_depth": part.splitDepth,
+              "crosstalk.estimated_input_tokens": estimatedInputTokens,
+            },
+          },
+          async (span) => {
+            try {
+              const mode = includeChatInSpanEventsMode();
+              const previewMaxChars =
+                mode === "preview" ? Math.min(512, chatPayloadMaxChars()) : chatPayloadMaxChars();
+
+              if (mode !== "off") {
+                const promptJson = JSON.stringify(prompt);
+                const tp = truncateText(promptJson, previewMaxChars);
+                span.addEvent("crosstalk.llm.prompt_preview", {
+                  "crosstalk.preview.truncated": tp.truncated,
+                  "crosstalk.preview.text": tp.text,
+                  "crosstalk.prompt.sha256": sha256Hex(promptJson),
+                });
+              }
+
+              emitLlmPromptLog({
+                identity,
+                messages: prompt,
+                estimatedInputTokens,
+                trimmed: false,
               });
+
+              const consumed = await runStreamChatWithTimeout({
+                adapter: adapter!,
+                request: {
+                  model: systemModel,
+                  messages: prompt,
+                  temperature: 0.2,
+                  maxTokens: maxOutputTokensThisChunk,
+                },
+                timeoutMs: DEFAULT_CHUNK_TIMEOUT_MS,
+                signal,
+                onDelta: isLast && onDelta ? onDelta : undefined,
+              });
+
+              const text = consumed.output.trim();
+              if (!text) throw new Error("Summary model returned empty output");
+
+              const tokens = computeTokenCounts({
+                estimatedInputTokens,
+                outputText: text,
+                reportedUsage: consumed.result.usage,
+              });
+
+              span.setAttribute("crosstalk.llm.delta_count", consumed.deltaCount);
+              span.setAttribute("crosstalk.llm.duration_ms", consumed.durationMs);
+              if (typeof consumed.timeToFirstTokenMs === "number") {
+                span.setAttribute(
+                  "crosstalk.llm.time_to_first_token_ms",
+                  consumed.timeToFirstTokenMs,
+                );
+              }
+              if (consumed.result.finishReason) {
+                span.setAttribute("gen_ai.response.finish_reason", consumed.result.finishReason);
+              }
+              if (consumed.result.providerRequestId) {
+                span.setAttribute(
+                  "crosstalk.provider.request_id",
+                  consumed.result.providerRequestId,
+                );
+              }
+              span.setAttribute("crosstalk.response.sha256", sha256Hex(text));
+
+              if (tokens.inputTokens) {
+                span.setAttribute("gen_ai.usage.input_tokens", tokens.inputTokens.value);
+                span.setAttribute("crosstalk.token_source.input", tokens.inputTokens.source);
+              }
+              if (tokens.outputTokens) {
+                span.setAttribute("gen_ai.usage.output_tokens", tokens.outputTokens.value);
+                span.setAttribute("crosstalk.token_source.output", tokens.outputTokens.source);
+              }
+              if (tokens.totalTokens) {
+                span.setAttribute("gen_ai.usage.total_tokens", tokens.totalTokens.value);
+                span.setAttribute("crosstalk.token_source.total", tokens.totalTokens.source);
+              }
+
+              if (mode !== "off") {
+                const tr = truncateText(text, previewMaxChars);
+                span.addEvent("crosstalk.llm.response_preview", {
+                  "crosstalk.preview.truncated": tr.truncated,
+                  "crosstalk.preview.text": tr.text,
+                  "crosstalk.response.sha256": sha256Hex(text),
+                });
+              }
+
+              recordLlmMetrics({
+                identity,
+                inputTokens: tokens.inputTokens,
+                outputTokens: tokens.outputTokens,
+                totalTokens: tokens.totalTokens,
+                durationMs: consumed.durationMs,
+                timeToFirstTokenMs: consumed.timeToFirstTokenMs,
+              });
+
+              // Log what the model actually returned; Markdown normalization happens afterwards.
+              emitLlmResponseLog({
+                identity,
+                responseText: text,
+                tokens,
+                timeToFirstTokenMs: consumed.timeToFirstTokenMs,
+                durationMs: consumed.durationMs,
+                deltaCount: consumed.deltaCount,
+                finishReason: consumed.result.finishReason,
+                providerRequestId: consumed.result.providerRequestId,
+              });
+
+              span.setStatus({ code: SpanStatusCode.OK });
+              return text;
+            } catch (err) {
+              if (err instanceof SummaryChunkTimeoutError) {
+                span.setAttribute("crosstalk.summary.timed_out", true);
+              } else if (signal?.aborted) {
+                span.setAttribute("crosstalk.run.stopped", true);
+              }
+              const message = err instanceof Error ? err.message : String(err);
+              try {
+                span.recordException(err as any);
+              } catch {
+                // ignore
+              }
+              span.setStatus({ code: SpanStatusCode.ERROR, message });
+              throw err;
+            } finally {
+              try {
+                span.end();
+              } catch {
+                // ignore
+              }
             }
-          }
-
-          recordLlmMetrics({
-            identity,
-            inputTokens: tokens.inputTokens,
-            outputTokens: tokens.outputTokens,
-            totalTokens: tokens.totalTokens,
-            durationMs: consumed.durationMs,
-            timeToFirstTokenMs: consumed.timeToFirstTokenMs,
-          });
-
-          emitLlmResponseLog({
-            identity,
-            responseText: next,
-            tokens,
-            timeToFirstTokenMs: consumed.timeToFirstTokenMs,
-            durationMs: consumed.durationMs,
-            deltaCount: consumed.deltaCount,
-            finishReason: consumed.result.finishReason,
-            providerRequestId: consumed.result.providerRequestId,
-          });
-
-          span.setStatus({ code: SpanStatusCode.OK });
-          return { next, tookMs: consumed.durationMs };
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          try {
-            span.recordException(err as any);
-          } catch {
-            // ignore
-          }
-          span.setStatus({ code: SpanStatusCode.ERROR, message });
-          throw err;
-        } finally {
-          try {
-            span.end();
-          } catch {
-            // ignore
+          },
+        );
+      } catch (err) {
+        if (err instanceof SummaryChunkTimeoutError && part.splitDepth < 2) {
+          const nextLimit = Math.max(800, Math.floor(chunkTokenLimit * 0.5));
+          const sub = chunkTranscriptLines(transcriptChunk.split("\n"), nextLimit);
+          if (sub.length > 1) {
+            onDebugEvent?.({
+              event: "chunk_retry_split",
+              conversationId,
+              upToMessageId,
+              chunkIndex: i,
+              chunkCount: chunks.length,
+              timedOutAfterMs: err.timeoutMs,
+              newSubChunkCount: sub.length,
+              newTokenLimit: nextLimit,
+            });
+            parts = sub.map((t) => ({ text: t, splitDepth: part.splitDepth + 1 })).concat(parts);
+            continue;
           }
         }
-      },
-    );
+        throw err;
+      }
 
-    const next = out.next;
-    if (!next) throw new Error("Summary model returned empty output");
-    runningSummary = next;
+      const next = normalizeSummaryMarkdown(nextRaw).trim();
+      if (!next) throw new Error("Summary normalization produced empty output");
+      runningSummary = next;
+      onReplace?.(runningSummary);
 
-    onDebugEvent?.({
-      event: "chunk_end",
-      conversationId,
-      upToMessageId,
-      chunkIndex: i,
-      chunkCount: chunks.length,
-      tookMs: Date.now() - startedAt,
-      outputChars: next.length,
-    });
+      onDebugEvent?.({
+        event: "chunk_end",
+        conversationId,
+        upToMessageId,
+        chunkIndex: i,
+        chunkCount: chunks.length,
+        tookMs: Date.now() - startedAt,
+        outputChars: next.length,
+      });
+    }
   }
 
   onDebugEvent?.({
@@ -813,6 +1019,140 @@ export async function generateConversationSummary({
     systemModel: systemSettings.selectedModel,
     usedPreviousSummary,
     previousSummaryId,
+  };
+}
+
+export async function generateConversationTitleFromFirstRound(params: {
+  conversationId: string;
+  signal?: AbortSignal;
+}): Promise<{ title: string; systemEndpointId: string; systemModel: string } | null> {
+  const { conversationId, signal } = params;
+
+  const systemSettings = await getSystemEndpointSettings();
+  if (!systemSettings.endpointId || !systemSettings.selectedModel) {
+    throw new Error("System Endpoint is not configured (endpoint and model required)");
+  }
+
+  const { endpoint, apiKey } = await getEndpointForUse(systemSettings.endpointId);
+  const adapter = createAdapterForEndpoint({ endpoint, apiKey });
+
+  // Load early transcript; the first round is always within a small prefix (bounded by active agent count).
+  const msgs = await prisma.message.findMany({
+    where: { conversationId, role: { in: ["USER", "ASSISTANT"] } },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    take: 200,
+    select: { id: true, role: true, content: true, agentId: true, roundIndex: true },
+  });
+  if (msgs.length === 0) return null;
+
+  const effectiveRounds = computeEffectiveRoundIndexes(msgs);
+  const firstRound = effectiveRounds.length ? Math.min(...effectiveRounds) : 0;
+
+  let end = msgs.length;
+  for (let i = 0; i < msgs.length; i++) {
+    if (effectiveRounds[i] !== firstRound) {
+      end = i;
+      break;
+    }
+  }
+  const firstRoundMessages = msgs.slice(0, end);
+  if (firstRoundMessages.length === 0) return null;
+
+  const [userNameRaw, allAgents] = await Promise.all([
+    getUserName(),
+    prisma.agent.findMany({ select: { id: true, name: true } }),
+  ]);
+  const userName = String(userNameRaw || "").trim() || "You";
+  const agentNameById = Object.fromEntries(
+    allAgents.map((a) => [a.id, String(a.name || "").trim() || "AI"]),
+  ) as Record<string, string>;
+
+  const items = buildTranscriptItems({
+    messages: firstRoundMessages,
+    userName,
+    agentNameById,
+  });
+  const transcript = items.map((it) => it.line).join("\n").trim();
+  if (!transcript) return null;
+
+  const prompt: ChatMessage[] = [
+    { role: "system", content: buildTitleSystemPrompt() },
+    {
+      role: "user",
+      content: ["First-round transcript:", transcript].join("\n"),
+    },
+  ];
+
+  let out = "";
+  for await (const delta of adapter.streamChat({
+    model: systemSettings.selectedModel,
+    messages: prompt,
+    temperature: 0.2,
+    maxTokens: 96,
+    signal,
+  })) {
+    out += delta;
+  }
+
+  const title = coerceSingleSentence(out);
+  if (!title) throw new Error("Title model returned empty output");
+  return {
+    title,
+    systemEndpointId: systemSettings.endpointId,
+    systemModel: systemSettings.selectedModel,
+  };
+}
+
+export async function rewriteSummaryToMarkdown(params: {
+  text: string;
+  signal?: AbortSignal;
+}): Promise<{ content: string; systemEndpointId: string; systemModel: string }> {
+  const systemSettings = await getSystemEndpointSettings();
+  if (!systemSettings.endpointId || !systemSettings.selectedModel) {
+    throw new Error("System Endpoint is not configured (endpoint and model required)");
+  }
+
+  const { endpoint, apiKey } = await getEndpointForUse(systemSettings.endpointId);
+  const adapter = createAdapterForEndpoint({ endpoint, apiKey });
+
+  const input = String(params.text ?? "").trim();
+  if (!input) throw new Error("No text to rewrite");
+
+  const prompt: ChatMessage[] = [
+    {
+      role: "system",
+      content: [
+        "You are a formatting utility.",
+        "Rewrite the input as GitHub-flavored Markdown (GFM).",
+        "",
+        "Requirements:",
+        "- Do NOT output HTML tags.",
+        "- Preserve meaning and structure.",
+        "- If the input contains an HTML table, convert it to a Markdown pipe table with a header separator row.",
+        "- Return ONLY the Markdown text.",
+      ].join("\n"),
+    },
+    { role: "user", content: input },
+  ];
+
+  const { output: out } = await runStreamChatWithTimeout({
+    adapter,
+    request: {
+      model: systemSettings.selectedModel,
+      messages: prompt,
+      temperature: 0,
+      maxTokens: 2048,
+    },
+    timeoutMs: DEFAULT_CHUNK_TIMEOUT_MS,
+    signal: params.signal,
+  });
+
+  const content = normalizeSummaryMarkdown(out.trim()).trim();
+  if (!content) throw new Error("Rewrite model returned empty output");
+  return {
+    content,
+    systemEndpointId: systemSettings.endpointId,
+    systemModel: systemSettings.selectedModel,
   };
 }
 

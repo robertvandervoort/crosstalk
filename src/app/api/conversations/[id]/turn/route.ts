@@ -7,6 +7,7 @@ import { buildProviderMessagesForAgentTurn } from "@/lib/orchestrator/prompting"
 import {
   computeSystemSummaryBudgets,
   generateConversationSummary,
+  generateConversationTitleFromFirstRound,
   selectAutoSummaryCutoffMessageId,
 } from "@/lib/orchestrator/summarization";
 import {
@@ -43,6 +44,12 @@ type TurnRequestBody = {
   userText?: string;
   autopilot?: boolean;
 };
+
+function isTruthyEnv(v: string | undefined): boolean {
+  if (!v) return false;
+  const s = v.trim().toLowerCase();
+  return s === "1" || s === "true" || s === "yes" || s === "on";
+}
 
 const STOP_AUTOPILOT_TOOL_INSTRUCTIONS = `
 If autopilot is enabled and you believe the conversation is complete, you may stop autopilot by appending a FINAL line exactly:
@@ -125,6 +132,11 @@ export async function POST(
           return;
         }
 
+        const initialTitleRaw = convo.title;
+        const initialTitle = String(convo.title || "").trim();
+        const shouldAutoTitle = !initialTitle || initialTitle.toLowerCase() === "untitled";
+        const autoTitleDebug = isTruthyEnv(process.env.CROSSTALK_SUMMARY_DEBUG);
+
         const scenarioText =
           convo.scenario && convo.scenario.enabled
             ? String(convo.scenario.scenarioText || "").trim()
@@ -183,6 +195,9 @@ export async function POST(
           send("error", { message: "No active participants configured" });
           return;
         }
+
+        const lastAgentIdInOrder =
+          (agentsInOrder as Array<{ id: string }>)[agentsInOrder.length - 1]?.id ?? "";
 
         // If we know the System Endpoint's effective context, we can clamp agent outputs to a
         // "summarizable maximum" so a single-message fallback is always safe.
@@ -285,6 +300,91 @@ export async function POST(
           | null
           | { agentId: string; agentName: string; message: string } = null;
 
+        let autoTitleAttempted = false;
+        async function maybeAutoTitleAfterFirstRound() {
+          if (!shouldAutoTitle) return;
+          if (autoTitleAttempted) return;
+          autoTitleAttempted = true;
+
+          try {
+            // Re-check current title so a user rename during the first turn suppresses auto-titling.
+            const current = await prisma.conversation.findUnique({
+              where: { id: conversationId },
+              select: { title: true },
+            });
+            const currentTitle = String(current?.title || "").trim();
+            if (currentTitle && currentTitle.toLowerCase() !== "untitled") return;
+
+            if (autoTitleDebug) {
+              console.log(
+                JSON.stringify({
+                  scope: "auto_title",
+                  event: "start",
+                  conversationId,
+                  initialTitle: initialTitleRaw,
+                  currentTitle: current?.title ?? null,
+                  timestamp: Date.now(),
+                }),
+              );
+            }
+
+            const gen = await generateConversationTitleFromFirstRound({
+              conversationId,
+              signal: abortController.signal,
+            });
+            const title = String(gen?.title ?? "").trim();
+            if (!title) return;
+
+            const updated = await prisma.conversation.updateMany({
+              where: {
+                id: conversationId,
+                OR: [
+                  { title: null },
+                  { title: "" },
+                  { title: { equals: "Untitled", mode: "insensitive" } },
+                  ...(typeof initialTitleRaw === "string" ? [{ title: initialTitleRaw }] : []),
+                ],
+              },
+              data: { title },
+            });
+            if (updated.count > 0) {
+              if (autoTitleDebug) {
+                console.log(
+                  JSON.stringify({
+                    scope: "auto_title",
+                    event: "success",
+                    conversationId,
+                    title,
+                    timestamp: Date.now(),
+                  }),
+                );
+              }
+              send("conversation_titled", { conversationId, title });
+            }
+          } catch (err) {
+            if (autoTitleDebug) {
+              console.log(
+                JSON.stringify({
+                  scope: "auto_title",
+                  event: "error",
+                  conversationId,
+                  message: err instanceof Error ? err.message : String(err ?? "Unknown error"),
+                  timestamp: Date.now(),
+                }),
+              );
+            }
+            try {
+              send("conversation_title_error", {
+                conversationId,
+                message: err instanceof Error ? err.message : String(err ?? "Auto-title failed"),
+              });
+            } catch {
+              // ignore
+            }
+            // Best-effort; never fail the run.
+          }
+        }
+
         async function maybeAutoSummarize() {
           const cutoffId = selectAutoSummaryCutoffMessageId({
             messages: historyMessages as any,
@@ -310,7 +410,23 @@ export async function POST(
               systemModel: gen.systemModel,
             });
             latestSummary = saved;
-          } catch {
+          } catch (err) {
+            if (autoTitleDebug) {
+              try {
+                console.log(
+                  JSON.stringify({
+                    scope: "auto_summary",
+                    event: "error",
+                    conversationId,
+                    upToMessageId: cutoffId,
+                    message: err instanceof Error ? err.message : String(err ?? "Unknown error"),
+                    timestamp: Date.now(),
+                  }),
+                );
+              } catch {
+                // ignore
+              }
+            }
             // Auto summaries are best-effort; never fail the run.
           }
         }
@@ -671,6 +787,9 @@ export async function POST(
                   message: toolCall.message || "Conversation complete",
                 };
                 send("autopilot_stopped", stopAutopilotNotice);
+                if (agent.id === lastAgentIdInOrder) {
+                  await maybeAutoTitleAfterFirstRound();
+                }
                 break outer;
               }
               continue;
@@ -692,6 +811,9 @@ export async function POST(
                 message: toolCall.message || "Conversation complete",
               };
               send("autopilot_stopped", stopAutopilotNotice);
+              if (agent.id === lastAgentIdInOrder) {
+                await maybeAutoTitleAfterFirstRound();
+              }
               break outer;
             }
 
@@ -705,9 +827,13 @@ export async function POST(
             }
           }
 
+          await maybeAutoTitleAfterFirstRound();
           if (!autopilot) break;
           currentRoundIndex += 1;
         }
+
+        // Final best-effort attempt (covers early `break outer` cases).
+        await maybeAutoTitleAfterFirstRound();
 
         await prisma.run.update({
           where: { id: turnRun.id },

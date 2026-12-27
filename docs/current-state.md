@@ -1,6 +1,6 @@
 # Crosstalk — Current state
 
-Last updated: 2026-02-13 10:06:23 CST
+Last updated: 2026-12-27 00:21:54 CST
 
 ## High-level
 
@@ -72,6 +72,8 @@ See `.env` / `env.example` (passed into the container via `docker-compose.yml`):
   - `CROSSTALK_OTEL_LOG_CHAT_PAYLOADS`
   - `CROSSTALK_OTEL_CHAT_PAYLOAD_MAX_CHARS`
   - `CROSSTALK_OTEL_INCLUDE_CHAT_IN_SPAN_EVENTS`
+
+`env.example` uses a placeholder collector host and leaves the settings that export chat content (`CROSSTALK_OTEL_LOG_*`, `CROSSTALK_OTEL_INCLUDE_CHAT_IN_SPAN_EVENTS`) **off**; opt in from your own `.env`.
 
 Safety note: Crosstalk **does not put full prompts/responses in baggage** (baggage can propagate via HTTP headers). Full payloads are kept in OTEL logs; spans only contain attributes and optional small previews.
 
@@ -180,6 +182,8 @@ For each agent response, the combined system prompt is:
 - **Stored**: summaries are persisted and linked to a conversation + a message boundary (`upToMessageId`) so they’re ordered and attributable.
 - **Automatic (intervals)**: during long autopilot runs, the server periodically creates an `AUTO` summary (best-effort) and then injects the latest summary into subsequent agent turns so models can maintain continuity beyond their context window.
 - **Round-aware chunking**: summary generation chunks the transcript by **whole rounds** when possible (never splits a message; falls back to message-level only when a single round cannot fit the budget).
+- **Chunk timeout + split retry**: each summary LLM call times out after 90s. A timed-out chunk is split into smaller pieces and retried (up to two levels deep). Every attempt gets its own `crosstalk.llm.chat` span, with `crosstalk.summary.split_depth` and, on timeout, `crosstalk.summary.timed_out`.
+- **Markdown normalization**: summary output is normalized (e.g. malformed table separators) before it is stored; OTEL response logs keep the model's original output.
 - **Inline display (optional)**: Settings > General includes a summary display mode that controls whether stored summaries also appear inline in the chat transcript.
 
 ### Turn cue (multi-agent continuity)
@@ -241,7 +245,7 @@ If configured in Settings > Autopilot, the chat client reacts to `autopilot_stop
 
 Reference: `src/app/**`
 
-- UI theme follows `prefers-color-scheme` (no in-app toggle). `src/app/globals.css` sets `color-scheme` accordingly so native form controls (notably `<select>` menus) render correctly in dark mode on Windows Chrome.
+- UI theme follows `prefers-color-scheme` (no in-app toggle). `src/app/global.css` sets `color-scheme` accordingly so native form controls (notably `<select>` menus) render correctly in dark mode on Windows Chrome.
 - System Endpoint setup requires a valid Base URL before **Connect** becomes enabled; Connect is positioned between the Base URL/API key inputs and the model selector to keep the flow obvious.
 - Agent endpoint creation likewise keeps **Connect** disabled until Base URL validation passes (where applicable), and presents Connect as a centered call-to-action between the connection inputs and the status box.
 

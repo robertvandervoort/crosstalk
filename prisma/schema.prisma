@@ -89,6 +89,7 @@ model AppSetting {
 model Conversation {
   id        String    @id @default(cuid())
   title     String?
+  archived  Boolean   @default(false)
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
 
@@ -113,6 +114,7 @@ model Conversation {
   @@index([forkedFromConversationId])
   @@index([forkedFromMessageId])
   @@index([scenarioId])
+  @@index([archived, updatedAt])
 }
 
 model Scenario {
