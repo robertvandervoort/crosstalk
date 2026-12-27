@@ -1,6 +1,6 @@
 # Crosstalk — Current state
 
-Last updated: 2026-12-27 01:10:08 CST
+Last updated: 2026-12-27 14:08:31 CST
 
 ## High-level
 
@@ -251,6 +251,7 @@ Reference: `src/app/**`
   - Coverage: `tests/e2e/theme.spec.ts` checks text contrast (4.5:1) on settings and chat pages in both themes, plus switch behavior and persistence.
 - **Math in chat** (added 2026-12-27 01:10 CST): LaTeX in assistant messages and summaries is typeset with KaTeX (`remark-math` + `rehype-katex`). Display-only; stored messages are unchanged.
   - `src/lib/markdown/math.ts` rewrites `\(...\)` and `\[...\]` to `$$` math before Markdown parsing and skips code. Single-dollar `$...$` is not supported, so prices are not mistaken for math.
+  - Equations that never get their closing `\]` or `\)` (typically a reply cut off by the output token limit) are still typeset, with open braces/environments completed (added 2026-12-27 14:08 CST).
   - KaTeX runs after HTML sanitizing. Keep the `katex` version in `package.json` in step with the one `rehype-katex` uses, since the stylesheet comes from it.
   - Text is shown raw while a reply is streaming and typeset when it finishes.
   - Coverage: `src/lib/markdown/math.test.ts`, `tests/e2e/math.spec.ts`.

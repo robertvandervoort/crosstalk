@@ -20,7 +20,14 @@ and it costs $5 to $10.
 |---|---|
 | \(|\psi|^2\) | density |
 
-Literal: ${"`"}\(x\)${"`"} <img src="x" onerror="window.__xss = 1">`;
+Literal: ${"`"}\(x\)${"`"} <img src="x" onerror="window.__xss = 1">
+
+Mathematically, we can define a design problem (cut off before the closing bracket):
+
+\[
+\text{minimize } \sigma_{\text{hit}}
+=
+\int d\mu(\psi),`;
 
 test("chat renders LaTeX in assistant messages", async ({ page }) => {
   const responses: [RegExp, unknown][] = [
@@ -49,15 +56,15 @@ test("chat renders LaTeX in assistant messages", async ({ page }) => {
   }
 
   await page.goto("/chat/c");
-  await expect(page.locator(".katex-display")).toHaveCount(2);
-  await expect(page.locator(".katex")).toHaveCount(5);
+  await expect(page.locator(".katex-display")).toHaveCount(3);
+  await expect(page.locator(".katex")).toHaveCount(6);
   await expect(page.locator(".katex-error")).toHaveCount(0);
   await expect(page.locator("td .katex")).toHaveCount(1);
 
   // Prices and code stay as written, and a lone "=" no longer makes a heading.
   await expect(page.getByText("and it costs $5 to $10.")).toBeVisible();
   await expect(page.locator("code", { hasText: "\\(x\\)" })).toBeVisible();
-  await expect(page.locator("main h1", { hasText: "hbar" })).toHaveCount(0);
+  await expect(page.locator("main h1", { hasText: /hbar|sigma/ })).toHaveCount(0);
 
   // The stylesheet is loaded and model HTML is still sanitized.
   await expect(page.locator(".katex").first()).toHaveCSS("font-family", /KaTeX_Main/);

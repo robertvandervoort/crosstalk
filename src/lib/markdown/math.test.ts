@@ -47,8 +47,33 @@ describe("normalizeMathDelimiters", () => {
     expect(normalize("```\n\\(x\\)\n```\n\\(y\\)")).toBe("```\n\\(x\\)\n```\n$$y$$");
   });
 
-  it("leaves prices, plain brackets and unclosed math untouched", () => {
-    for (const text of ["costs $5 to $10", "[link](url) (aside)", "\\(never closed", "\\[ never closed"]) {
+  it("typesets display math cut off by the end of the message", () => {
+    expect(normalize("problem:\n\n\\[\n\\sigma_{\\text{hit}}\n=\n\\int d\\mu(\\psi),")).toBe(
+      "problem:\n\n$$\n\\sigma_{\\text{hit}}\n=\n\\int d\\mu(\\psi),\n$$",
+    );
+  });
+
+  it("completes groups left open by a cut-off formula", () => {
+    expect(normalize("\\[\n\\left[ \\frac{a}{\\{b")).toBe("$$\n\\left[ \\frac{a}{\\{b}\\right.\n$$");
+    expect(normalize("\\[\n\\begin{aligned} a &= b \\\\")).toBe(
+      "$$\n\\begin{aligned} a &= b \\\\\\end{aligned}\n$$",
+    );
+    expect(normalize("the state \\(\\psi_{0")).toBe("the state $$\\psi_{0}$$");
+  });
+
+  it("does not let unclosed math swallow the text after it", () => {
+    expect(normalize("\\[\nx\n\nprose\n\n\\[\ny\n\\]")).toBe("$$\nx\n$$\n\nprose\n\n$$\ny\n$$");
+  });
+
+  it("leaves prices, plain brackets and escaped brackets in prose untouched", () => {
+    for (const text of [
+      "costs $5 to $10",
+      "[link](url) (aside)",
+      "\\[1] footnote",
+      "- \\[ ] task",
+      "see \\[ here",
+      "\\(aside\nnext line",
+    ]) {
       expect(normalize(text)).toBe(text);
     }
   });

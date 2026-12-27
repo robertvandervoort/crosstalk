@@ -14,11 +14,15 @@ const TOKEN = new RegExp(
     // Inline code.
     /(?<!`)(?<ticks>`+)(?!`)[\s\S]*?(?<!`)\k<ticks>(?!`)/,
     // \[ ... \]  (`\\` is consumed as a pair, so `\\[2pt]` is not a delimiter)
-    /(?<!\\)\\\[(?<bracket>(?:[^\\]|\\(?!\])[\s\S])+?)\\\]/,
+    /(?<!\\)\\\[(?<bracket>(?:[^\\]|\\(?![\][])[\s\S])+?)\\\]/,
+    // \[ ...  never closed: runs to the next blank line or the end of the message
+    /(?<!\\)\\\[(?<openBracket>(?:[^\\]|\\(?![\][])[\s\S])+?)\\?(?=\n[ \t>]*\n|(?![\s\S]))/,
     // $$ ... $$
     /(?<![\\$])\$\$(?!\$)(?<dollars>(?:[^\\$]|\\[\s\S]|\$(?!\$))+?)\$\$(?!\$)/,
     // \( ... \)  (never spans a blank line)
     /(?<!\\)\\\((?<paren>(?:[^\\\n]|\n(?![ \t]*\n)|\\(?!\))[\s\S])+?)\\\)/,
+    // \( ...  cut off by the end of the message
+    /(?<!\\)\\\((?<openParen>(?:[^\\\n]|\\(?!\))[^\n])+?)\\?(?![\s\S])/,
   ]
     .map((re) => re.source)
     .join("|"),
@@ -27,17 +31,39 @@ const TOKEN = new RegExp(
 
 const LINE_PREFIX = /^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)?$/;
 
+/** Closes whatever a cut-off formula left open, so KaTeX can still draw it. */
+function closeOpenGroups(math: string): string {
+  const closers: string[] = [];
+  const parts =
+    /\\begin\{([^{}]*)\}|(\\end\{[^{}]*\}|\\right(?![a-zA-Z])|\})|(\\left(?![a-zA-Z]))|\\[\s\S]|\{/g;
+  for (const [token, env, close, left] of math.matchAll(parts)) {
+    if (close) closers.pop();
+    else if (env !== undefined) closers.push(`\\end{${env}}`);
+    else if (left) closers.push("\\right.");
+    else if (token === "{") closers.push("}");
+  }
+  return math.trimEnd() + closers.reverse().join("");
+}
+
 export function normalizeMathDelimiters(markdown: string): string {
   return markdown.replace(TOKEN, (match: string, ...args: unknown[]) => {
     const groups = args.at(-1) as Record<string, string | undefined>;
     const offset = args.at(-3) as number;
 
-    const display = groups.bracket ?? groups.dollars;
-    const math = display ?? groups.paren;
-    if (math === undefined || !math.trim()) return match;
-
     const lineStart = markdown.lastIndexOf("\n", offset - 1) + 1;
     const before = offset === 0 ? "" : markdown.slice(lineStart, offset);
+
+    let display = groups.bracket ?? groups.dollars;
+    let math = display ?? groups.paren;
+    if (groups.openBracket !== undefined) {
+      // Skip escaped brackets in prose, e.g. `\[1] note` or `- \[ ] task`.
+      if (!LINE_PREFIX.test(before) || /^[^[\]]*\]/.test(groups.openBracket)) return match;
+      math = display = closeOpenGroups(groups.openBracket);
+    } else if (groups.openParen !== undefined) {
+      math = closeOpenGroups(groups.openParen);
+    }
+    if (math === undefined || !math.trim()) return match;
+
     const after = markdown.slice(offset + match.length).split("\n", 1)[0];
 
     if (display !== undefined && LINE_PREFIX.test(before) && !after.trim()) {
