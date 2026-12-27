@@ -42,7 +42,7 @@ export function NewConversationButton() {
       <Button variant="secondary" disabled={loading} onClick={() => router.push("/chats")}>
         History
       </Button>
-      {error ? <span className="text-xs text-red-200">{error}</span> : null}
+      {error ? <span className="text-xs text-danger">{error}</span> : null}
     </div>
   );
 }

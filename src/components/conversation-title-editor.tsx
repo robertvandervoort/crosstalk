@@ -117,7 +117,7 @@ export function ConversationTitleEditor(props: {
             onKeyDown={onKeyDown}
             disabled={props.disabled || saving}
             placeholder={placeholder}
-            className="h-9 min-w-0 flex-1 rounded-md border border-white/10 bg-black/20 px-3 text-sm text-white outline-none focus:border-white/30 disabled:opacity-60"
+            className="h-9 min-w-0 flex-1 rounded-md border border-ink/10 bg-well px-3 text-sm text-ink outline-none focus:border-ink/30 disabled:opacity-60"
           />
           <Button variant="default" size="sm" disabled={props.disabled || saving} onClick={save}>
             {saving ? "Saving…" : "Save"}
@@ -133,7 +133,7 @@ export function ConversationTitleEditor(props: {
             <Button
               variant="ghost"
               size="sm"
-              className="h-6 border border-white/15 bg-black/20 px-2 text-[11px] text-white/80 hover:bg-white/10 hover:text-white"
+              className="h-6 border border-ink/15 bg-well px-2 text-[11px] text-ink/80 hover:bg-ink/10 hover:text-ink"
               disabled={props.disabled}
               onClick={startEdit}
             >
@@ -142,7 +142,7 @@ export function ConversationTitleEditor(props: {
           </span>
         </Display>
       )}
-      {error ? <div className="mt-1 text-xs text-red-200">{error}</div> : null}
+      {error ? <div className="mt-1 text-xs text-danger">{error}</div> : null}
     </div>
   );
 }

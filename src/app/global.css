@@ -1,31 +1,70 @@
 @import "tailwindcss";
 
+/* `data-theme` is set on <html> before first paint; see src/lib/theme.ts. */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/*
+ * Theme tokens. Components should use these (e.g. `text-ink/70`, `bg-well`)
+ * rather than literal white/black, so both themes stay readable.
+ *
+ * ink         text, borders and tints drawn on top of the page
+ * on-ink      text on a solid `bg-ink` fill (primary button, user bubble)
+ * well        inputs, bubbles and pills set into a card
+ */
 :root {
   --background: #ffffff;
   --foreground: #171717;
+  --ink: #0a0a0a;
+  --ink-faint: rgb(10 10 10 / 0.62);
+  --ink-fainter: rgb(10 10 10 / 0.55);
+  --on-ink: #ffffff;
+  --well: #ffffff;
+  --well-soft: rgb(255 255 255 / 0.6);
+  --well-strong: rgb(10 10 10 / 0.06);
+  --danger: #b91c1c;
+  --success: #047857;
+  --warning: #854d0e;
   color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --background: #0a0a0a;
+  --foreground: #ededed;
+  --ink: #ffffff;
+  --ink-faint: rgb(255 255 255 / 0.5);
+  --ink-fainter: rgb(255 255 255 / 0.4);
+  --on-ink: #0a0a0a;
+  --well: rgb(0 0 0 / 0.2);
+  --well-soft: rgb(0 0 0 / 0.1);
+  --well-strong: rgb(0 0 0 / 0.3);
+  --danger: #fecaca;
+  --success: #a7f3d0;
+  --warning: #fef08a;
+  color-scheme: dark;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
+  --color-ink: var(--ink);
+  --color-ink-faint: var(--ink-faint);
+  --color-ink-fainter: var(--ink-fainter);
+  --color-on-ink: var(--on-ink);
+  --color-well: var(--well);
+  --color-well-soft: var(--well-soft);
+  --color-well-strong: var(--well-strong);
+  --color-danger: var(--danger);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-    color-scheme: dark;
-  }
-
-  /* Helps native <select> menus match dark mode (notably on Windows Chrome). */
-  select option,
-  select optgroup {
-    background-color: var(--background);
-    color: var(--foreground);
-  }
+/* Helps native <select> menus match the theme (notably on Windows Chrome/Edge). */
+select option,
+select optgroup {
+  background-color: var(--background);
+  color: var(--foreground);
 }
 
 body {

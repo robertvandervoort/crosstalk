@@ -170,11 +170,11 @@ const MarkdownMessage = React.memo(function MarkdownMessage({ content }: { conte
           ol: ({ children }) => <ol className="my-2 list-decimal pl-5">{children}</ol>,
           li: ({ children }) => <li className="my-1">{children}</li>,
           blockquote: ({ children }) => (
-            <blockquote className="my-2 border-l-2 border-white/20 pl-3 text-white/80">
+            <blockquote className="my-2 border-l-2 border-ink/20 pl-3 text-ink/80">
               {children}
             </blockquote>
           ),
-          hr: () => <hr className="my-3 border-white/10" />,
+          hr: () => <hr className="my-3 border-ink/10" />,
           h1: ({ children }) => <h1 className="my-3 text-lg font-semibold">{children}</h1>,
           h2: ({ children }) => <h2 className="my-3 text-base font-semibold">{children}</h2>,
           h3: ({ children }) => <h3 className="my-2 text-sm font-semibold">{children}</h3>,
@@ -184,16 +184,16 @@ const MarkdownMessage = React.memo(function MarkdownMessage({ content }: { conte
             </div>
           ),
           thead: ({ children }) => (
-            <thead className="border-b border-white/10 bg-white/5">{children}</thead>
+            <thead className="border-b border-ink/10 bg-ink/5">{children}</thead>
           ),
-          tbody: ({ children }) => <tbody className="divide-y divide-white/10">{children}</tbody>,
+          tbody: ({ children }) => <tbody className="divide-y divide-ink/10">{children}</tbody>,
           tr: ({ children }) => <tr className="align-top">{children}</tr>,
           th: ({ children }) => (
-            <th className="px-3 py-2 text-left font-semibold text-white/80">{children}</th>
+            <th className="px-3 py-2 text-left font-semibold text-ink/80">{children}</th>
           ),
-          td: ({ children }) => <td className="px-3 py-2 text-white/80">{children}</td>,
+          td: ({ children }) => <td className="px-3 py-2 text-ink/80">{children}</td>,
           pre: ({ children }) => (
-            <pre className="my-2 overflow-x-auto rounded-lg border border-white/10 bg-black/30 p-3 text-xs leading-5">
+            <pre className="my-2 overflow-x-auto rounded-lg border border-ink/10 bg-well-strong p-3 text-xs leading-5">
               {children}
             </pre>
           ),
@@ -211,7 +211,7 @@ const MarkdownMessage = React.memo(function MarkdownMessage({ content }: { conte
             ) : (
               <code
                 className={[
-                  "rounded bg-white/10 px-1 py-0.5 font-mono text-[0.85em]",
+                  "rounded bg-ink/10 px-1 py-0.5 font-mono text-[0.85em]",
                   className,
                 ]
                   .filter(Boolean)
@@ -277,23 +277,23 @@ const MessageBubble = React.memo(function MessageBubble(props: {
     <div
       className={
         m.role === "user"
-          ? "ml-auto max-w-[90%] rounded-xl bg-white text-neutral-950 p-3"
+          ? "ml-auto max-w-[90%] rounded-xl bg-ink text-on-ink p-3"
           : m.error
             ? "mr-auto max-w-[90%] rounded-xl border border-red-500/30 bg-red-500/10 p-3"
-            : "mr-auto max-w-[90%] rounded-xl border border-white/10 bg-black/20 p-3"
+            : "mr-auto max-w-[90%] rounded-xl border border-ink/10 bg-well p-3"
       }
     >
       <div className="mb-1 flex items-center justify-between gap-3 text-xs">
-        <span className={m.role === "user" ? "text-neutral-700" : "text-white/60"}>
+        <span className={m.role === "user" ? "text-on-ink/75" : "text-ink/60"}>
           {speakerLabel}
         </span>
         <span className="flex items-center gap-2">
-          {m.streaming ? <span className="text-xs text-white/50">generating…</span> : null}
+          {m.streaming ? <span className="text-xs text-ink-faint">generating…</span> : null}
 
           {m.role === "assistant" && m.messageId && m.agentId && !m.streaming && !m.error ? (
             <button
               type="button"
-              className="rounded-md border border-white/10 bg-black/20 px-2 py-0.5 text-[11px] text-white/70 hover:bg-white/10 disabled:opacity-60"
+              className="rounded-md border border-ink/10 bg-well px-2 py-0.5 text-[11px] text-ink/70 hover:bg-ink/10 disabled:opacity-60"
               onClick={() => props.onRegenerateMessage(m.messageId!)}
               disabled={props.actionsDisabled}
               title="Regenerate this agent response"
@@ -305,7 +305,11 @@ const MessageBubble = React.memo(function MessageBubble(props: {
           {m.messageId && !m.streaming ? (
             <button
               type="button"
-              className="rounded-md border border-white/10 bg-black/20 px-2 py-0.5 text-[11px] text-white/70 hover:bg-white/10"
+              className={
+                m.role === "user"
+                  ? "rounded-md border border-on-ink/20 px-2 py-0.5 text-[11px] text-on-ink/75 hover:bg-on-ink/10"
+                  : "rounded-md border border-ink/10 bg-well px-2 py-0.5 text-[11px] text-ink/70 hover:bg-ink/10"
+              }
               onClick={() => props.onForkMessage(m.messageId!)}
               title="Create a new chat copied up to this message"
             >
@@ -338,10 +342,10 @@ const ChatTranscript = React.memo(function ChatTranscript(props: {
   summaries?: ConversationSummaryPublic[];
   summaryDisplayMode?: SummaryDisplayMode;
 }) {
-  if (props.loading) return <div className="text-sm text-white/60">Loading…</div>;
+  if (props.loading) return <div className="text-sm text-ink/60">Loading…</div>;
   if (props.messages.length === 0)
     return (
-      <div className="text-sm text-white/60">
+      <div className="text-sm text-ink/60">
         No messages yet. It’s your turn—type a message or Skip.
       </div>
     );
@@ -401,16 +405,16 @@ const SummaryInlineCard = React.memo(function SummaryInlineCard(props: {
   }, [props.defaultExpanded]);
 
   return (
-    <div className="mr-auto max-w-[90%] rounded-xl border border-white/10 bg-black/10 p-3">
+    <div className="mr-auto max-w-[90%] rounded-xl border border-ink/10 bg-well-soft p-3">
       <button
         type="button"
         className="flex w-full items-center justify-between gap-3 text-left"
         onClick={() => setExpanded((v) => !v)}
       >
-        <span className="text-xs font-medium text-white/80">
+        <span className="text-xs font-medium text-ink/80">
           Summary · {props.summary.trigger} · {new Date(props.summary.createdAt).toLocaleString()}
         </span>
-        <span className="text-white/60">{expanded ? "▾" : "▸"}</span>
+        <span className="text-ink/60">{expanded ? "▾" : "▸"}</span>
       </button>
       {expanded ? (
         <div className="mt-2">
@@ -1257,11 +1261,11 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
             aria-label="Close"
             onClick={() => setAutopilotNotice(null)}
           />
-          <div className="relative w-full max-w-lg rounded-xl border border-white/10 bg-neutral-950 p-5 shadow-xl">
+          <div className="relative w-full max-w-lg rounded-xl border border-ink/10 bg-background p-5 shadow-xl">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <h3 className="text-base font-semibold">Autopilot stopped</h3>
-                <p className="mt-1 text-sm text-white/70">
+                <p className="mt-1 text-sm text-ink/70">
                   Stopped by {autopilotNotice.agentName}
                 </p>
               </div>
@@ -1274,7 +1278,7 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
                 Close
               </Button>
             </div>
-            <div className="mt-4 rounded-lg border border-white/10 bg-black/20 p-3 text-sm text-white/80">
+            <div className="mt-4 rounded-lg border border-ink/10 bg-well p-3 text-sm text-ink/80">
               <pre className="whitespace-pre-wrap break-words">
                 {autopilotNotice.message}
               </pre>
@@ -1300,12 +1304,12 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
               abortActiveSummaryStream();
             }}
           />
-          <div className="relative flex w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-white/10 bg-neutral-950 shadow-xl max-h-[calc(100vh_-_2rem)]">
+          <div className="relative flex w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-ink/10 bg-background shadow-xl max-h-[calc(100vh_-_2rem)]">
             <div className="p-5">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <h3 className="text-base font-semibold">Summary</h3>
-                  <p className="mt-1 text-sm text-white/70">
+                  <p className="mt-1 text-sm text-ink/70">
                     Summarizes the saved chat history (excluding system messages).
                   </p>
                 </div>
@@ -1355,35 +1359,35 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
 
             <div className="flex-1 min-h-0 overflow-y-auto px-5 pb-5">
               {summaryError ? (
-                <div className="mt-1 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200">
+                <div className="mt-1 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-danger">
                   {summaryError}
                 </div>
               ) : null}
 
               {summaryGenerating && !summaryError ? (
-                <div className="mt-4 rounded-lg border border-white/10 bg-black/10 p-3 text-xs text-white/70">
+                <div className="mt-4 rounded-lg border border-ink/10 bg-well-soft p-3 text-xs text-ink/70">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-white/80">Working…</span>
+                    <span className="text-ink/80">Working…</span>
                     {summarySystemModel ? (
-                      <span className="rounded-full border border-white/10 bg-black/20 px-2 py-0.5 text-[11px] text-white/70">
+                      <span className="rounded-full border border-ink/10 bg-well px-2 py-0.5 text-[11px] text-ink/70">
                         {summarySystemModel}
                       </span>
                     ) : null}
                     {summaryChunkCount ? (
-                      <span className="rounded-full border border-white/10 bg-black/20 px-2 py-0.5 text-[11px] text-white/70">
+                      <span className="rounded-full border border-ink/10 bg-well px-2 py-0.5 text-[11px] text-ink/70">
                         {summaryChunkIndex !== null
                           ? `Chunk ${summaryChunkIndex + 1}/${summaryChunkCount}`
                           : `Chunks: ${summaryChunkCount}`}
                       </span>
                     ) : null}
                     {summaryStartedAt ? (
-                      <span className="text-[11px] text-white/50">
+                      <span className="text-[11px] text-ink-faint">
                         {Math.max(0, Math.floor((Date.now() - summaryStartedAt) / 1000))}s elapsed
                       </span>
                     ) : null}
                   </div>
                   {!summaryText ? (
-                    <div className="mt-2 text-[11px] text-white/50">
+                    <div className="mt-2 text-[11px] text-ink-faint">
                       Tip: for long chats, the summary text may only appear near the end of the run.
                     </div>
                   ) : null}
@@ -1391,9 +1395,9 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
               ) : null}
 
               {summaryText ? (
-                <div className="mt-4 rounded-lg border border-white/10 bg-black/20 p-3">
+                <div className="mt-4 rounded-lg border border-ink/10 bg-well p-3">
                   <div className="mb-2 flex items-center justify-between">
-                    <div className="text-xs text-white/60">
+                    <div className="text-xs text-ink/60">
                       {summaryLastPlanOnly ? "Plan-only output" : "Latest generated summary"}{" "}
                       {summaryGenerating ? "(streaming)" : ""}
                     </div>
@@ -1404,13 +1408,13 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
 
               {summaryDebugEvents.length ? (
                 <details
-                  className="mt-4 rounded-lg border border-white/10 bg-black/10 p-3"
+                  className="mt-4 rounded-lg border border-ink/10 bg-well-soft p-3"
                   open={summaryLastPlanOnly}
                 >
-                  <summary className="cursor-pointer text-xs text-white/60">
+                  <summary className="cursor-pointer text-xs text-ink/60">
                     Debug events ({summaryDebugEvents.length})
                   </summary>
-                  <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words text-[11px] leading-4 text-white/80">
+                  <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words text-[11px] leading-4 text-ink/80">
                     {summaryDebugEvents
                       .map((e) => {
                         try {
@@ -1424,18 +1428,18 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
                 </details>
               ) : null}
 
-              <div className="mt-5 border-t border-white/10 pt-4">
+              <div className="mt-5 border-t border-ink/10 pt-4">
                 <div className="text-sm font-semibold">Past summaries</div>
                 <div className="mt-3 grid gap-2">
                   {summaries.length === 0 ? (
-                    <div className="text-sm text-white/60">No summaries yet.</div>
+                    <div className="text-sm text-ink/60">No summaries yet.</div>
                   ) : (
                     summaries.map((s) => {
                       const expanded = Boolean(expandedSummaryIds[s.id]);
                       return (
                         <div
                           key={s.id}
-                          className="rounded-lg border border-white/10 bg-black/20"
+                          className="rounded-lg border border-ink/10 bg-well"
                         >
                           <button
                             type="button"
@@ -1448,17 +1452,17 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
                             }
                           >
                             <div className="min-w-0">
-                              <div className="text-xs text-white/80">
+                              <div className="text-xs text-ink/80">
                                 {new Date(s.createdAt).toLocaleString()} · {s.trigger}
                               </div>
-                              <div className="truncate text-[11px] text-white/50">
+                              <div className="truncate text-[11px] text-ink-faint">
                                 Up to message: {s.upToMessageId}
                               </div>
                             </div>
-                            <div className="text-white/60">{expanded ? "▾" : "▸"}</div>
+                            <div className="text-ink/60">{expanded ? "▾" : "▸"}</div>
                           </button>
                           {expanded ? (
-                            <div className="border-t border-white/10 p-3">
+                            <div className="border-t border-ink/10 p-3">
                               <MarkdownMessage content={s.content} />
                             </div>
                           ) : null}
@@ -1478,12 +1482,12 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
         aria-label="Left side panels"
       >
         {leftPanelsCollapsed ? (
-          <div className="rounded-xl border border-white/10 bg-white/5 p-2">
+          <div className="rounded-xl border border-ink/10 bg-ink/5 p-2">
             <div className="flex flex-col items-center gap-2">
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-10 w-10 border border-white/10 bg-black/20 px-0"
+                className="h-10 w-10 border border-ink/10 bg-well px-0"
                 title="Expand panels"
                 aria-label="Expand panels"
                 onClick={() => setLeftPanelsCollapsed(false)}
@@ -1494,7 +1498,7 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-10 w-10 border border-white/10 bg-black/20 px-0"
+                className="h-10 w-10 border border-ink/10 bg-well px-0"
                 title="Scenario"
                 aria-label="Scenario"
                 onClick={() => setLeftPanelsCollapsed(false)}
@@ -1517,7 +1521,7 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-10 w-10 border border-white/10 bg-black/20 px-0"
+                className="h-10 w-10 border border-ink/10 bg-well px-0"
                 title="Participants"
                 aria-label="Participants"
                 onClick={() => setLeftPanelsCollapsed(false)}
@@ -1542,12 +1546,12 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
           </div>
         ) : (
           <>
-            <div className="rounded-xl border border-white/10 bg-white/5 p-2">
+            <div className="rounded-xl border border-ink/10 bg-ink/5 p-2">
               <div className="flex justify-end">
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="h-10 w-10 border border-white/10 bg-black/20 px-0"
+                  className="h-10 w-10 border border-ink/10 bg-well px-0"
                   title="Collapse panels"
                   aria-label="Collapse panels"
                   onClick={() => setLeftPanelsCollapsed(true)}
@@ -1557,11 +1561,11 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
               </div>
 
               <div className="mt-2 space-y-4">
-                <div className="rounded-xl border border-white/10 bg-white/5 p-4">
+                <div className="rounded-xl border border-ink/10 bg-ink/5 p-4">
                   <div className="flex items-start justify-between gap-3">
                     <div className="space-y-1">
                       <div className="text-sm font-semibold">Scenario</div>
-                      <div className="text-xs text-white/60">
+                      <div className="text-xs text-ink/60">
                         Sets the shared context for all agents.
                       </div>
                     </div>
@@ -1569,7 +1573,7 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
 
                   <div className="mt-3 grid gap-2">
                     <select
-                      className="h-10 w-full rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30 disabled:opacity-60"
+                      className="h-10 w-full rounded-md border border-ink/10 bg-well px-3 text-sm outline-none focus:border-ink/30 disabled:opacity-60"
                       value={scenarioId ?? ""}
                       disabled={scenarioSaving || running}
                       onChange={async (e) => {
@@ -1609,7 +1613,7 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
                         </option>
                       ))}
                     </select>
-                    <div className="text-[11px] text-white/50">
+                    <div className="text-[11px] text-ink-faint">
                       {scenarioSaving
                         ? "Saving…"
                         : running
@@ -1678,11 +1682,11 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
             displayMode="wrap"
             displayClassName="text-lg font-semibold leading-snug tracking-tight sm:text-xl"
           />
-          <p className="text-sm text-white/70">
-            Conversation: <span className="font-mono text-white/80">{conversationId}</span>
+          <p className="text-sm text-ink/70">
+            Conversation: <span className="font-mono text-ink/80">{conversationId}</span>
           </p>
           {conversationTitleAutoError ? (
-            <p className="text-xs text-amber-200/90">
+            <p className="text-xs text-warning">
               Auto-title didn’t run: {conversationTitleAutoError}{" "}
               <a className="underline" href="/settings/endpoints">
                 (System Endpoint settings)
@@ -1692,10 +1696,10 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
         </div>
 
         <div className="shrink-0 flex flex-wrap items-center gap-2">
-          <label className="flex items-center gap-2 rounded-md border border-white/10 bg-white/5 px-3 py-2 text-sm">
+          <label className="flex items-center gap-2 rounded-md border border-ink/10 bg-ink/5 px-3 py-2 text-sm">
             <input
               type="checkbox"
-              className="h-4 w-4 accent-white"
+              className="h-4 w-4 accent-ink"
               checked={autopilot}
               onChange={(e) => {
                 const next = e.target.checked;
@@ -1738,7 +1742,7 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
       </div>
 
       {participants.active.length === 0 ? (
-        <div className="rounded-xl border border-white/10 bg-white/5 p-4 text-sm text-white/70">
+        <div className="rounded-xl border border-ink/10 bg-ink/5 p-4 text-sm text-ink/70">
           No active participants. Configure in the left sidebar or in{" "}
           <a className="underline" href="/settings">
             Settings
@@ -1746,13 +1750,13 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
           .
         </div>
       ) : (
-        <div className="rounded-xl border border-white/10 bg-white/5 p-4 text-sm text-white/70">
+        <div className="rounded-xl border border-ink/10 bg-ink/5 p-4 text-sm text-ink/70">
           Responders (in order):{" "}
           {participants.active.map((p, i) => (
-            <span key={p.agentId} className="text-white/80">
+            <span key={p.agentId} className="text-ink/80">
               {i ? " → " : ""}
               {p.agent.name}
-              <span className="text-white/50">
+              <span className="text-ink-faint">
                 {" "}
                 ({p.agent.endpoint.providerType}
                 {p.agent.selectedModel ? ` · ${p.agent.selectedModel}` : ""})
@@ -1763,12 +1767,12 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
       )}
 
       {error ? (
-        <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200">
+        <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-danger">
           {error}
         </div>
       ) : null}
 
-      <div className="rounded-xl border border-white/10 bg-white/5">
+      <div className="rounded-xl border border-ink/10 bg-ink/5">
         <div className="max-h-[60vh] overflow-y-auto p-4">
           <ChatTranscript
             loading={loading}
@@ -1784,14 +1788,14 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
           />
         </div>
 
-        <div className="border-t border-white/10 p-4">
+        <div className="border-t border-ink/10 p-4">
           <div className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
             <label className="grid gap-1">
-              <span className="text-xs text-white/60">
+              <span className="text-xs text-ink/60">
                 {isUsersTurn ? "Your turn" : "AIs are responding…"}
               </span>
               <textarea
-                className="min-h-20 rounded-md border border-white/10 bg-black/20 px-3 py-2 text-sm outline-none focus:border-white/30 disabled:opacity-60"
+                className="min-h-20 rounded-md border border-ink/10 bg-well px-3 py-2 text-sm outline-none focus:border-ink/30 disabled:opacity-60"
                 value={input}
                 onChange={(e) => {
                   inputRef.current = e.target.value;
@@ -1814,7 +1818,7 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
               {actionLabel}
             </Button>
           </div>
-          <p className="mt-2 text-xs text-white/50">
+          <p className="mt-2 text-xs text-ink-faint">
             If the box is empty, {actionLabel === "Skip" ? "Skip" : "Send"} will advance the conversation.
           </p>
         </div>

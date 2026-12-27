@@ -37,25 +37,25 @@ export function AutopilotClient() {
   return (
     <div className="space-y-6">
       {error ? (
-        <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200">
+        <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-danger">
           {error}
         </div>
       ) : null}
 
-      <section className="rounded-xl border border-white/10 bg-white/5 p-5">
+      <section className="rounded-xl border border-ink/10 bg-ink/5 p-5">
         <h2 className="text-base font-semibold">Autopilot</h2>
-        <p className="mt-1 text-sm text-white/70">
+        <p className="mt-1 text-sm text-ink/70">
           Configure how autopilot runs and how you’re notified when the agents decide the
           conversation is done.
         </p>
 
-        {loading ? <div className="mt-4 text-sm text-white/60">Loading…</div> : null}
+        {loading ? <div className="mt-4 text-sm text-ink/60">Loading…</div> : null}
 
         <div className="mt-4 grid gap-4">
-          <label className="flex items-start gap-3 rounded-lg border border-white/10 bg-black/20 p-3">
+          <label className="flex items-start gap-3 rounded-lg border border-ink/10 bg-well p-3">
             <input
               type="checkbox"
-              className="mt-1 h-4 w-4 accent-white"
+              className="mt-1 h-4 w-4 accent-ink"
               checked={autopilotSettings.toolEnabled}
               disabled={loading || autopilotSaving}
               onChange={async (e) => {
@@ -77,10 +77,10 @@ export function AutopilotClient() {
               }}
             />
             <div className="grid gap-0.5">
-              <span className="text-sm font-medium text-white/80">
+              <span className="text-sm font-medium text-ink/80">
                 Allow agents to stop autopilot when the conversation is done
               </span>
-              <span className="text-xs text-white/60">
+              <span className="text-xs text-ink/60">
                 When enabled, agents can call a stop tool to end autopilot and return control to
                 you.
               </span>
@@ -88,10 +88,10 @@ export function AutopilotClient() {
           </label>
 
           <div className="grid gap-3 sm:grid-cols-3">
-            <label className="flex items-center gap-2 rounded-lg border border-white/10 bg-black/20 p-3 text-sm text-white/80">
+            <label className="flex items-center gap-2 rounded-lg border border-ink/10 bg-well p-3 text-sm text-ink/80">
               <input
                 type="checkbox"
-                className="h-4 w-4 accent-white"
+                className="h-4 w-4 accent-ink"
                 checked={autopilotSettings.notifySound}
                 disabled={loading || autopilotSaving}
                 onChange={async (e) => {
@@ -115,10 +115,10 @@ export function AutopilotClient() {
               Sound
             </label>
 
-            <label className="flex items-center gap-2 rounded-lg border border-white/10 bg-black/20 p-3 text-sm text-white/80">
+            <label className="flex items-center gap-2 rounded-lg border border-ink/10 bg-well p-3 text-sm text-ink/80">
               <input
                 type="checkbox"
-                className="h-4 w-4 accent-white"
+                className="h-4 w-4 accent-ink"
                 checked={autopilotSettings.notifyModal}
                 disabled={loading || autopilotSaving}
                 onChange={async (e) => {
@@ -142,10 +142,10 @@ export function AutopilotClient() {
               In-app popup
             </label>
 
-            <label className="flex items-center gap-2 rounded-lg border border-white/10 bg-black/20 p-3 text-sm text-white/80">
+            <label className="flex items-center gap-2 rounded-lg border border-ink/10 bg-well p-3 text-sm text-ink/80">
               <input
                 type="checkbox"
-                className="h-4 w-4 accent-white"
+                className="h-4 w-4 accent-ink"
                 checked={autopilotSettings.notifyDesktop}
                 disabled={loading || autopilotSaving}
                 onChange={async (e) => {
@@ -185,7 +185,7 @@ export function AutopilotClient() {
             </label>
           </div>
 
-          <p className="text-xs text-white/50">
+          <p className="text-xs text-ink-faint">
             Tip: Desktop notifications require browser permission and only work while Crosstalk is
             open.
           </p>

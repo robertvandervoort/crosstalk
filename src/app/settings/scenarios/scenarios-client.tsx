@@ -83,14 +83,14 @@ export function ScenariosClient() {
   return (
     <div className="space-y-6">
       {error ? (
-        <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200">
+        <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-danger">
           {error}
         </div>
       ) : null}
 
-      <section className="rounded-xl border border-white/10 bg-white/5 p-5">
+      <section className="rounded-xl border border-ink/10 bg-ink/5 p-5">
         <h2 className="text-base font-semibold">Scenarios</h2>
-        <p className="mt-1 text-sm text-white/70">
+        <p className="mt-1 text-sm text-ink/70">
           Scenarios define the shared context for a chat. In chat, the selected scenario is
           prepended to each agent’s system prompt.
         </p>
@@ -135,9 +135,9 @@ export function ScenariosClient() {
             }}
           >
             <label className="grid gap-1 text-sm">
-              <span className="text-white/80">Name</span>
+              <span className="text-ink/80">Name</span>
               <input
-                className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+                className="h-10 rounded-md border border-ink/10 bg-well px-3 text-sm outline-none focus:border-ink/30"
                 value={scenarioDraft.scenarioName}
                 onChange={(e) => setScenarioDraft((d) => ({ ...d, scenarioName: e.target.value }))}
                 placeholder="e.g. Planning a home lab network"
@@ -146,19 +146,19 @@ export function ScenariosClient() {
             </label>
 
             <label className="grid gap-1 text-sm">
-              <span className="text-white/80">Scenario</span>
+              <span className="text-ink/80">Scenario</span>
               <textarea
-                className="min-h-28 rounded-md border border-white/10 bg-black/20 px-3 py-2 text-sm outline-none focus:border-white/30"
+                className="min-h-28 rounded-md border border-ink/10 bg-well px-3 py-2 text-sm outline-none focus:border-ink/30"
                 value={scenarioDraft.scenarioText}
                 onChange={(e) => setScenarioDraft((d) => ({ ...d, scenarioText: e.target.value }))}
                 placeholder="Describe the context, goals, constraints, and any important background..."
               />
             </label>
 
-            <label className="flex items-center gap-2 text-sm text-white/80">
+            <label className="flex items-center gap-2 text-sm text-ink/80">
               <input
                 type="checkbox"
-                className="h-4 w-4 accent-white"
+                className="h-4 w-4 accent-ink"
                 checked={scenarioDraft.enabled}
                 onChange={(e) => setScenarioDraft((d) => ({ ...d, enabled: e.target.checked }))}
               />
@@ -197,9 +197,9 @@ export function ScenariosClient() {
           </div>
 
           {loading ? (
-            <div className="text-sm text-white/60">Loading…</div>
+            <div className="text-sm text-ink/60">Loading…</div>
           ) : scenarios.length === 0 ? (
-            <div className="text-sm text-white/60">No scenarios yet.</div>
+            <div className="text-sm text-ink/60">No scenarios yet.</div>
           ) : (
             <div className="grid gap-4">
               {scenariosSorted.map((s) => (
@@ -231,11 +231,11 @@ function ScenarioCard(props: {
   const title = String(s.scenarioName || "").trim() || "Scenario";
 
   return (
-    <div className="rounded-xl border border-white/10 bg-black/20">
+    <div className="rounded-xl border border-ink/10 bg-well">
       <div className="flex items-start justify-between gap-3 p-4">
         <button type="button" className="min-w-0 text-left" onClick={props.onToggleExpanded}>
           <div className="truncate text-sm font-semibold">{title}</div>
-          <div className="mt-0.5 text-xs text-white/50">
+          <div className="mt-0.5 text-xs text-ink-faint">
             {props.expanded ? "Click to collapse" : "Click to expand"}
           </div>
         </button>
@@ -248,20 +248,20 @@ function ScenarioCard(props: {
       </div>
 
       {props.expanded ? (
-        <div className="grid gap-4 border-t border-white/10 p-4">
+        <div className="grid gap-4 border-t border-ink/10 p-4">
           <label className="grid gap-1 text-sm">
-            <span className="text-white/80">Name</span>
+            <span className="text-ink/80">Name</span>
             <input
-              className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+              className="h-10 rounded-md border border-ink/10 bg-well px-3 text-sm outline-none focus:border-ink/30"
               defaultValue={s.scenarioName}
               onBlur={(e) => props.onPatch({ scenarioName: e.target.value })}
             />
           </label>
 
           <label className="grid gap-1 text-sm">
-            <span className="text-white/80">Scenario</span>
+            <span className="text-ink/80">Scenario</span>
             <textarea
-              className="min-h-28 rounded-md border border-white/10 bg-black/20 px-3 py-2 text-sm outline-none focus:border-white/30"
+              className="min-h-28 rounded-md border border-ink/10 bg-well px-3 py-2 text-sm outline-none focus:border-ink/30"
               defaultValue={s.scenarioText}
               onBlur={(e) => props.onPatch({ scenarioText: e.target.value })}
               placeholder="Describe the context..."
@@ -269,9 +269,9 @@ function ScenarioCard(props: {
           </label>
 
           <label className="grid gap-1 text-sm">
-            <span className="text-white/80">Enabled</span>
+            <span className="text-ink/80">Enabled</span>
             <select
-              className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+              className="h-10 rounded-md border border-ink/10 bg-well px-3 text-sm outline-none focus:border-ink/30"
               defaultValue={s.enabled ? "true" : "false"}
               onChange={(e) => props.onPatch({ enabled: e.target.value === "true" })}
             >
@@ -280,7 +280,7 @@ function ScenarioCard(props: {
             </select>
           </label>
 
-          <p className="text-xs text-white/50">
+          <p className="text-xs text-ink-faint">
             ID: <span className="font-mono">{s.id}</span>
           </p>
         </div>

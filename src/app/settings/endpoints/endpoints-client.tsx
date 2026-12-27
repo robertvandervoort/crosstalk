@@ -533,11 +533,11 @@ export function EndpointsClient() {
             aria-label="Close"
             onClick={() => setEndpointTestFailureModal(null)}
           />
-          <div className="relative w-full max-w-2xl rounded-xl border border-white/10 bg-neutral-950 p-5 shadow-xl">
+          <div className="relative w-full max-w-2xl rounded-xl border border-ink/10 bg-background p-5 shadow-xl">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <h3 className="text-base font-semibold">Endpoint connection failed</h3>
-                <p className="mt-1 text-sm text-white/70">
+                <p className="mt-1 text-sm text-ink/70">
                   {endpointTestFailureModal.endpointName}
                   {endpointTestFailureModal.status ? ` (HTTP ${endpointTestFailureModal.status})` : ""}
                 </p>
@@ -552,18 +552,18 @@ export function EndpointsClient() {
               </Button>
             </div>
 
-            <div className="mt-4 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200">
+            <div className="mt-4 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-danger">
               <pre className="whitespace-pre-wrap break-words">
                 {endpointTestFailureModal.message}
               </pre>
             </div>
 
             {endpointTestFailureModal.details ? (
-              <details className="mt-4 rounded-lg border border-white/10 bg-black/20 p-3">
-                <summary className="cursor-pointer text-sm text-white/80">
+              <details className="mt-4 rounded-lg border border-ink/10 bg-well p-3">
+                <summary className="cursor-pointer text-sm text-ink/80">
                   Technical details
                 </summary>
-                <pre className="mt-2 max-h-[40vh] overflow-auto whitespace-pre-wrap break-words text-xs text-white/70">
+                <pre className="mt-2 max-h-[40vh] overflow-auto whitespace-pre-wrap break-words text-xs text-ink/70">
                   {JSON.stringify(endpointTestFailureModal.details, null, 2)}
                 </pre>
               </details>
@@ -585,11 +585,11 @@ export function EndpointsClient() {
             aria-label="Close"
             onClick={() => setEndpointModelsModal(null)}
           />
-          <div className="relative w-full max-w-2xl rounded-xl border border-white/10 bg-neutral-950 p-5 shadow-xl">
+          <div className="relative w-full max-w-2xl rounded-xl border border-ink/10 bg-background p-5 shadow-xl">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <h3 className="text-base font-semibold">Models</h3>
-                <p className="mt-1 text-sm text-white/70">
+                <p className="mt-1 text-sm text-ink/70">
                   {endpointModelsModal.endpointName} · {endpointModelsModal.models.length} model
                   {endpointModelsModal.models.length === 1 ? "" : "s"}
                   {endpointModelsModal.connectedAt ? (
@@ -611,21 +611,21 @@ export function EndpointsClient() {
               </Button>
             </div>
 
-            <div className="mt-4 rounded-lg border border-white/10 bg-black/20 p-3">
+            <div className="mt-4 rounded-lg border border-ink/10 bg-well p-3">
               <div className="max-h-[55vh] overflow-auto">
                 {endpointModelsModal.models.length ? (
-                  <ul className="space-y-1 text-xs text-white/80">
+                  <ul className="space-y-1 text-xs text-ink/80">
                     {endpointModelsModal.models
                       .slice()
                       .sort((a, b) => a.id.localeCompare(b.id))
                       .map((m) => (
                         <li key={m.id} className="break-words">
-                          <code className="text-white/90">{formatModelOptionLabel(m)}</code>
+                          <code className="text-ink/90">{formatModelOptionLabel(m)}</code>
                         </li>
                       ))}
                   </ul>
                 ) : (
-                  <div className="text-xs text-white/70">No models reported by this endpoint.</div>
+                  <div className="text-xs text-ink/70">No models reported by this endpoint.</div>
                 )}
               </div>
             </div>
@@ -634,14 +634,14 @@ export function EndpointsClient() {
       ) : null}
 
       {error ? (
-        <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200">
+        <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-danger">
           {error}
         </div>
       ) : null}
 
-      <section className="rounded-xl border border-white/10 bg-white/5 p-5">
+      <section className="rounded-xl border border-ink/10 bg-ink/5 p-5">
         <h2 className="text-base font-semibold">System Endpoint</h2>
-        <p className="mt-1 text-sm text-white/70">
+        <p className="mt-1 text-sm text-ink/70">
           Used for platform utilities like summarization and background tasks. This endpoint has a
           single model selection that applies to all system utilities.
         </p>
@@ -793,9 +793,9 @@ export function EndpointsClient() {
               >
                 <div className="grid gap-2">
                   <label className="grid gap-1 text-sm">
-                    <span className="text-white/80">Endpoint type</span>
+                    <span className="text-ink/80">Endpoint type</span>
                     <select
-                      className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+                      className="h-10 rounded-md border border-ink/10 bg-well px-3 text-sm outline-none focus:border-ink/30"
                       value={systemEndpointDraft.providerType}
                       onChange={(e) => {
                         const next = e.target.value as ProviderType;
@@ -831,9 +831,9 @@ export function EndpointsClient() {
 
                 <div className="grid gap-2 sm:grid-cols-2">
                   <label className="grid gap-1 text-sm">
-                    <span className="text-white/80">Base URL (if applicable)</span>
+                    <span className="text-ink/80">Base URL (if applicable)</span>
                     <input
-                      className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+                      className="h-10 rounded-md border border-ink/10 bg-well px-3 text-sm outline-none focus:border-ink/30"
                       value={systemEndpointDraft.baseUrl}
                       onChange={(e) => {
                         const next = e.target.value;
@@ -851,9 +851,9 @@ export function EndpointsClient() {
                   </label>
 
                   <label className="grid gap-1 text-sm">
-                    <span className="text-white/80">API key (if required)</span>
+                    <span className="text-ink/80">API key (if required)</span>
                     <input
-                      className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+                      className="h-10 rounded-md border border-ink/10 bg-well px-3 text-sm outline-none focus:border-ink/30"
                       type="password"
                       value={systemEndpointDraft.apiKey}
                       onChange={(e) => {
@@ -884,21 +884,21 @@ export function EndpointsClient() {
                   </Button>
                 </div>
 
-                <div className="rounded-lg border border-white/10 bg-black/20 p-3">
+                <div className="rounded-lg border border-ink/10 bg-well p-3">
                   <div className="grid gap-0.5">
-                    <div className="text-sm font-medium text-white/80">
+                    <div className="text-sm font-medium text-ink/80">
                       System model (required)
                     </div>
-                    <div className="text-xs text-white/60">
+                    <div className="text-xs text-ink/60">
                       This model is used for system utilities like summarization.
                     </div>
                   </div>
 
                   <div className="mt-3 grid gap-2">
                     <label className="grid gap-1 text-sm">
-                      <span className="text-white/80">Model</span>
+                      <span className="text-ink/80">Model</span>
                       <select
-                        className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30 disabled:opacity-60"
+                        className="h-10 rounded-md border border-ink/10 bg-well px-3 text-sm outline-none focus:border-ink/30 disabled:opacity-60"
                         value={systemEndpointDraftSelectedModel}
                         disabled={!systemEndpointDraftModels || systemEndpointDraftModelsLoading}
                         onChange={(e) => setSystemEndpointDraftSelectedModel(e.target.value)}
@@ -914,7 +914,7 @@ export function EndpointsClient() {
                           </option>
                         ))}
                       </select>
-                      <p className="text-xs text-white/50">
+                      <p className="text-xs text-ink-faint">
                         You won’t be able to save the System Endpoint until a model is selected.
                       </p>
                     </label>
@@ -943,7 +943,7 @@ export function EndpointsClient() {
                 </div>
               </form>
             ) : (
-              <div className="mt-4 rounded-lg border border-white/10 bg-black/20 p-3 text-sm text-white/70">
+              <div className="mt-4 rounded-lg border border-ink/10 bg-well p-3 text-sm text-ink/70">
                 Not configured yet.
               </div>
             )}
@@ -951,9 +951,9 @@ export function EndpointsClient() {
         )}
       </section>
 
-      <section className="rounded-xl border border-white/10 bg-white/5 p-5">
+      <section className="rounded-xl border border-ink/10 bg-ink/5 p-5">
         <h2 className="text-base font-semibold">Agent endpoints (connection configs)</h2>
-        <p className="mt-1 text-sm text-white/70">
+        <p className="mt-1 text-sm text-ink/70">
           Configure host/port/credentials once, then reuse the endpoint across many agents.
         </p>
 
@@ -1011,9 +1011,9 @@ export function EndpointsClient() {
           >
             <div className="grid gap-2 sm:grid-cols-2">
               <label className="grid gap-1 text-sm">
-                <span className="text-white/80">Endpoint label</span>
+                <span className="text-ink/80">Endpoint label</span>
                 <input
-                  className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+                  className="h-10 rounded-md border border-ink/10 bg-well px-3 text-sm outline-none focus:border-ink/30"
                   value={endpointDraft.name}
                   onChange={(e) => setEndpointDraft((d) => ({ ...d, name: e.target.value }))}
                   placeholder="e.g. My vLLM box"
@@ -1022,9 +1022,9 @@ export function EndpointsClient() {
               </label>
 
               <label className="grid gap-1 text-sm">
-                <span className="text-white/80">Endpoint type</span>
+                <span className="text-ink/80">Endpoint type</span>
                 <select
-                  className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+                  className="h-10 rounded-md border border-ink/10 bg-well px-3 text-sm outline-none focus:border-ink/30"
                   value={endpointDraft.providerType}
                   onChange={(e) => {
                     const next = e.target.value as ProviderType;
@@ -1064,9 +1064,9 @@ export function EndpointsClient() {
 
             <div className="grid items-start gap-2 sm:grid-cols-2">
               <label className="grid gap-1 text-sm">
-                <span className="text-white/80">Base URL (if applicable)</span>
+                <span className="text-ink/80">Base URL (if applicable)</span>
                 <input
-                  className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+                  className="h-10 rounded-md border border-ink/10 bg-well px-3 text-sm outline-none focus:border-ink/30"
                   value={endpointDraft.baseUrl}
                   onChange={(e) => {
                     setEndpointDraft((d) => ({ ...d, baseUrl: e.target.value }));
@@ -1084,16 +1084,16 @@ export function EndpointsClient() {
                   }
                 />
                 {!endpointDraft.providerType ? (
-                  <span className="text-xs text-white/50">
+                  <span className="text-xs text-ink-faint">
                     Choose an endpoint type to see a suggested base URL.
                   </span>
                 ) : null}
               </label>
 
               <label className="grid gap-1 text-sm">
-                <span className="text-white/80">API key (if required)</span>
+                <span className="text-ink/80">API key (if required)</span>
                 <input
-                  className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+                  className="h-10 rounded-md border border-ink/10 bg-well px-3 text-sm outline-none focus:border-ink/30"
                   type="password"
                   value={endpointDraft.apiKey}
                   onChange={(e) => {
@@ -1122,14 +1122,14 @@ export function EndpointsClient() {
               </Button>
             </div>
 
-            <div className="rounded-lg border border-white/10 bg-black/20 p-3">
+            <div className="rounded-lg border border-ink/10 bg-well p-3">
               <div className="grid gap-0.5">
-                <div className="text-sm font-medium text-white/80">Connection</div>
-                <div className="text-xs text-white/60">
+                <div className="text-sm font-medium text-ink/80">Connection</div>
+                <div className="text-xs text-ink/60">
                   Connect must succeed before you can save this endpoint.
                 </div>
               </div>
-              <div className="mt-2 text-xs text-white/70">
+              <div className="mt-2 text-xs text-ink/70">
                 {endpointDraftConnectResult?.ok
                   ? `Connected · Models: ${endpointDraftConnectResult.models.length}`
                   : endpointDraftConnectResult
@@ -1138,10 +1138,10 @@ export function EndpointsClient() {
               </div>
             </div>
 
-            <label className="flex items-center gap-2 text-sm text-white/80">
+            <label className="flex items-center gap-2 text-sm text-ink/80">
               <input
                 type="checkbox"
-                className="h-4 w-4 accent-white"
+                className="h-4 w-4 accent-ink"
                 checked={endpointDraft.enabled}
                 onChange={(e) => setEndpointDraft((d) => ({ ...d, enabled: e.target.checked }))}
               />
@@ -1190,9 +1190,9 @@ export function EndpointsClient() {
           </div>
 
           {loading ? (
-            <div className="text-sm text-white/60">Loading…</div>
+            <div className="text-sm text-ink/60">Loading…</div>
           ) : agentEndpointsSorted.length === 0 ? (
-            <div className="text-sm text-white/60">No agent endpoints yet.</div>
+            <div className="text-sm text-ink/60">No agent endpoints yet.</div>
           ) : (
             <div className="grid gap-4">
               {agentEndpointsSorted.map((ep) => (
@@ -1267,15 +1267,15 @@ function EndpointCard(props: {
         : "Not connected";
 
   const statusClasses = props.testing
-    ? "border-yellow-500/30 bg-yellow-500/10 text-yellow-200"
+    ? "border-yellow-500/30 bg-yellow-500/10 text-warning"
     : props.status === "ok"
-      ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
+      ? "border-emerald-500/30 bg-emerald-500/10 text-success"
       : props.status === "fail"
-        ? "border-red-500/30 bg-red-500/10 text-red-200"
-        : "border-white/10 bg-black/20 text-white/70";
+        ? "border-red-500/30 bg-red-500/10 text-danger"
+        : "border-ink/10 bg-well text-ink/70";
 
   return (
-    <div className="rounded-xl border border-white/10 bg-white/5 p-5">
+    <div className="rounded-xl border border-ink/10 bg-ink/5 p-5">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -1295,23 +1295,23 @@ function EndpointCard(props: {
               </span>
             )}
             {props.expanded ? (
-              <span className="rounded-full border border-white/10 bg-black/20 px-2 py-0.5 text-xs text-white/70">
+              <span className="rounded-full border border-ink/10 bg-well px-2 py-0.5 text-xs text-ink/70">
                 {providerLabel(ep.providerType)}
               </span>
             ) : null}
             {props.expanded && ep.hasApiKey ? (
-              <span className="rounded-full border border-white/10 bg-black/20 px-2 py-0.5 text-xs text-white/70">
+              <span className="rounded-full border border-ink/10 bg-well px-2 py-0.5 text-xs text-ink/70">
                 API key stored
               </span>
             ) : null}
           </div>
 
           {!props.expanded && ep.baseUrl ? (
-            <div className="truncate text-xs text-white/50">{ep.baseUrl}</div>
+            <div className="truncate text-xs text-ink-faint">{ep.baseUrl}</div>
           ) : null}
 
           {props.expanded ? (
-            <p className="text-xs text-white/50">
+            <p className="text-xs text-ink-faint">
               ID: {ep.id}
               {props.testedAt ? (
                 <span> · Last connected: {new Date(props.testedAt).toLocaleString()}</span>
@@ -1322,7 +1322,7 @@ function EndpointCard(props: {
 
         <button
           type="button"
-          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-white/60 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink/60 hover:bg-ink/10 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/40"
           aria-label={props.expanded ? "Collapse details" : "Expand details"}
           aria-expanded={props.expanded}
           onClick={props.onToggleExpanded}
@@ -1351,37 +1351,37 @@ function EndpointCard(props: {
             props.status === "ok" && props.models !== undefined && props.onOpenModels ? (
               <button
                 type="button"
-                className="mt-3 w-full rounded-lg border border-white/10 bg-black/20 p-3 text-left text-xs text-white/80 hover:border-white/20 hover:bg-black/30"
+                className="mt-3 w-full rounded-lg border border-ink/10 bg-well p-3 text-left text-xs text-ink/80 hover:border-ink/20 hover:bg-well-strong"
                 onClick={props.onOpenModels}
                 aria-label="View models"
               >
                 {props.testResult}
               </button>
             ) : (
-              <div className="mt-3 rounded-lg border border-white/10 bg-black/20 p-3 text-xs text-white/80">
+              <div className="mt-3 rounded-lg border border-ink/10 bg-well p-3 text-xs text-ink/80">
                 {props.testResult}
               </div>
             )
           ) : props.testing ? (
-            <div className="mt-3 rounded-lg border border-white/10 bg-black/20 p-3 text-xs text-white/70">
+            <div className="mt-3 rounded-lg border border-ink/10 bg-well p-3 text-xs text-ink/70">
               Connecting…
             </div>
           ) : null}
 
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
             <label className="grid gap-1 text-sm">
-              <span className="text-white/80">Endpoint label</span>
+              <span className="text-ink/80">Endpoint label</span>
               <input
-                className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+                className="h-10 rounded-md border border-ink/10 bg-well px-3 text-sm outline-none focus:border-ink/30"
                 defaultValue={ep.name}
                 onBlur={(e) => props.onPatch({ name: e.target.value })}
               />
             </label>
 
             <label className="grid gap-1 text-sm">
-              <span className="text-white/80">Endpoint type</span>
+              <span className="text-ink/80">Endpoint type</span>
               <select
-                className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+                className="h-10 rounded-md border border-ink/10 bg-well px-3 text-sm outline-none focus:border-ink/30"
                 value={ep.providerType}
                 onChange={(e) => {
                   const nextType = e.target.value as ProviderType;
@@ -1410,10 +1410,10 @@ function EndpointCard(props: {
             </label>
 
             <label className="grid gap-1 text-sm">
-              <span className="text-white/80">Base URL</span>
+              <span className="text-ink/80">Base URL</span>
               <input
                 key={baseUrlKey}
-                className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+                className="h-10 rounded-md border border-ink/10 bg-well px-3 text-sm outline-none focus:border-ink/30"
                 defaultValue={ep.baseUrl ?? ""}
                 placeholder="(optional)"
                 onBlur={(e) => props.onPatch({ baseUrl: e.target.value || null })}
@@ -1421,9 +1421,9 @@ function EndpointCard(props: {
             </label>
 
             <label className="grid gap-1 text-sm">
-              <span className="text-white/80">Enabled</span>
+              <span className="text-ink/80">Enabled</span>
               <select
-                className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+                className="h-10 rounded-md border border-ink/10 bg-well px-3 text-sm outline-none focus:border-ink/30"
                 value={ep.enabled ? "true" : "false"}
                 onChange={(e) => props.onPatch({ enabled: e.target.value === "true" })}
               >
@@ -1435,9 +1435,9 @@ function EndpointCard(props: {
 
           <div className="mt-4 grid gap-2">
             <label className="grid gap-1 text-sm">
-              <span className="text-white/80">API key</span>
+              <span className="text-ink/80">API key</span>
               <input
-                className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+                className="h-10 rounded-md border border-ink/10 bg-well px-3 text-sm outline-none focus:border-ink/30"
                 type="password"
                 value={apiKeyDraft}
                 onChange={(e) => setApiKeyDraft(e.target.value)}
@@ -1469,7 +1469,7 @@ function EndpointCard(props: {
                   Clear key
                 </Button>
               ) : null}
-              <p className="text-xs text-white/50">Stored encrypted; not displayed after save.</p>
+              <p className="text-xs text-ink-faint">Stored encrypted; not displayed after save.</p>
             </div>
           </div>
         </>
@@ -1511,12 +1511,12 @@ function SystemEndpointCard(props: {
         : "Not connected";
 
   const statusClasses = props.testing
-    ? "border-yellow-500/30 bg-yellow-500/10 text-yellow-200"
+    ? "border-yellow-500/30 bg-yellow-500/10 text-warning"
     : props.status === "ok"
-      ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
+      ? "border-emerald-500/30 bg-emerald-500/10 text-success"
       : props.status === "fail"
-        ? "border-red-500/30 bg-red-500/10 text-red-200"
-        : "border-white/10 bg-black/20 text-white/70";
+        ? "border-red-500/30 bg-red-500/10 text-danger"
+        : "border-ink/10 bg-well text-ink/70";
 
   const selectedMeta =
     props.selectedModel && props.models
@@ -1526,7 +1526,7 @@ function SystemEndpointCard(props: {
   const maxCtx = selectedMeta?.maxContextTokens ?? props.maxContextTokens ?? null;
 
   return (
-    <div className="rounded-xl border border-white/10 bg-white/5 p-5">
+    <div className="rounded-xl border border-ink/10 bg-ink/5 p-5">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -1546,28 +1546,28 @@ function SystemEndpointCard(props: {
               </span>
             )}
             {props.expanded ? (
-              <span className="rounded-full border border-white/10 bg-black/20 px-2 py-0.5 text-xs text-white/70">
+              <span className="rounded-full border border-ink/10 bg-well px-2 py-0.5 text-xs text-ink/70">
                 {providerLabel(ep.providerType)}
               </span>
             ) : null}
             {props.expanded && ep.hasApiKey ? (
-              <span className="rounded-full border border-white/10 bg-black/20 px-2 py-0.5 text-xs text-white/70">
+              <span className="rounded-full border border-ink/10 bg-well px-2 py-0.5 text-xs text-ink/70">
                 API key stored
               </span>
             ) : null}
             {props.expanded ? (
               props.selectedModel ? (
-                <span className="rounded-full border border-white/10 bg-black/20 px-2 py-0.5 text-xs text-white/70">
+                <span className="rounded-full border border-ink/10 bg-well px-2 py-0.5 text-xs text-ink/70">
                   Model: {props.selectedModel}
                 </span>
               ) : (
-                <span className="rounded-full border border-red-500/30 bg-red-500/10 px-2 py-0.5 text-xs text-red-200">
+                <span className="rounded-full border border-red-500/30 bg-red-500/10 px-2 py-0.5 text-xs text-danger">
                   Model not selected
                 </span>
               )
             ) : null}
             {props.expanded && props.selectedModel && (loadedCtx || maxCtx) ? (
-              <span className="rounded-full border border-white/10 bg-black/20 px-2 py-0.5 text-xs text-white/70">
+              <span className="rounded-full border border-ink/10 bg-well px-2 py-0.5 text-xs text-ink/70">
                 Ctx: {loadedCtx ? `loaded ${loadedCtx}` : "loaded ?"}
                 {maxCtx ? ` / max ${maxCtx}` : ""}
               </span>
@@ -1575,11 +1575,11 @@ function SystemEndpointCard(props: {
           </div>
 
           {!props.expanded && ep.baseUrl ? (
-            <div className="truncate text-xs text-white/50">{ep.baseUrl}</div>
+            <div className="truncate text-xs text-ink-faint">{ep.baseUrl}</div>
           ) : null}
 
           {props.expanded ? (
-            <p className="text-xs text-white/50">
+            <p className="text-xs text-ink-faint">
               Endpoint ID: {ep.id}
               {props.testedAt ? (
                 <span> · Last connected: {new Date(props.testedAt).toLocaleString()}</span>
@@ -1590,7 +1590,7 @@ function SystemEndpointCard(props: {
 
         <button
           type="button"
-          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-white/60 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink/60 hover:bg-ink/10 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/40"
           aria-label={props.expanded ? "Collapse details" : "Expand details"}
           aria-expanded={props.expanded}
           onClick={props.onToggleExpanded}
@@ -1619,25 +1619,25 @@ function SystemEndpointCard(props: {
             props.status === "ok" && props.models !== undefined && props.onOpenModels ? (
               <button
                 type="button"
-                className="mt-3 w-full rounded-lg border border-white/10 bg-black/20 p-3 text-left text-xs text-white/80 hover:border-white/20 hover:bg-black/30"
+                className="mt-3 w-full rounded-lg border border-ink/10 bg-well p-3 text-left text-xs text-ink/80 hover:border-ink/20 hover:bg-well-strong"
                 onClick={props.onOpenModels}
                 aria-label="View models"
               >
                 {props.testResult}
               </button>
             ) : (
-              <div className="mt-3 rounded-lg border border-white/10 bg-black/20 p-3 text-xs text-white/80">
+              <div className="mt-3 rounded-lg border border-ink/10 bg-well p-3 text-xs text-ink/80">
                 {props.testResult}
               </div>
             )
           ) : props.testing ? (
-            <div className="mt-3 rounded-lg border border-white/10 bg-black/20 p-3 text-xs text-white/70">
+            <div className="mt-3 rounded-lg border border-ink/10 bg-well p-3 text-xs text-ink/70">
               Connecting…
             </div>
           ) : null}
 
           {!props.selectedModel ? (
-            <div className="mt-3 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-xs text-red-200">
+            <div className="mt-3 rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-xs text-danger">
               System utilities require a model selection. Connect and choose one to use the System
               Endpoint.
             </div>
@@ -1645,9 +1645,9 @@ function SystemEndpointCard(props: {
 
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
             <label className="grid gap-1 text-sm sm:col-span-2">
-              <span className="text-white/80">Model (used by system utilities)</span>
+              <span className="text-ink/80">Model (used by system utilities)</span>
               <select
-                className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30 disabled:opacity-60"
+                className="h-10 rounded-md border border-ink/10 bg-well px-3 text-sm outline-none focus:border-ink/30 disabled:opacity-60"
                 value={props.selectedModel ?? ""}
                 disabled={!props.models}
                 onChange={(e) => {
@@ -1665,15 +1665,15 @@ function SystemEndpointCard(props: {
                   </option>
                 ))}
               </select>
-              <p className="text-xs text-white/50">
+              <p className="text-xs text-ink-faint">
                 This selection is global and applies to all system utilities.
               </p>
             </label>
 
             <label className="grid gap-1 text-sm">
-              <span className="text-white/80">Endpoint type</span>
+              <span className="text-ink/80">Endpoint type</span>
               <select
-                className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+                className="h-10 rounded-md border border-ink/10 bg-well px-3 text-sm outline-none focus:border-ink/30"
                 value={ep.providerType}
                 onChange={(e) => {
                   const nextType = e.target.value as ProviderType;
@@ -1702,10 +1702,10 @@ function SystemEndpointCard(props: {
             </label>
 
             <label className="grid gap-1 text-sm sm:col-span-2">
-              <span className="text-white/80">Base URL</span>
+              <span className="text-ink/80">Base URL</span>
               <input
                 key={baseUrlKey}
-                className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+                className="h-10 rounded-md border border-ink/10 bg-well px-3 text-sm outline-none focus:border-ink/30"
                 defaultValue={ep.baseUrl ?? ""}
                 placeholder="(optional)"
                 onBlur={(e) => props.onPatch({ baseUrl: e.target.value || null })}
@@ -1715,9 +1715,9 @@ function SystemEndpointCard(props: {
 
           <div className="mt-4 grid gap-2">
             <label className="grid gap-1 text-sm">
-              <span className="text-white/80">API key</span>
+              <span className="text-ink/80">API key</span>
               <input
-                className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+                className="h-10 rounded-md border border-ink/10 bg-well px-3 text-sm outline-none focus:border-ink/30"
                 type="password"
                 value={apiKeyDraft}
                 onChange={(e) => setApiKeyDraft(e.target.value)}
@@ -1749,7 +1749,7 @@ function SystemEndpointCard(props: {
                   Clear key
                 </Button>
               ) : null}
-              <p className="text-xs text-white/50">Stored encrypted; not displayed after save.</p>
+              <p className="text-xs text-ink-faint">Stored encrypted; not displayed after save.</p>
             </div>
           </div>
         </>

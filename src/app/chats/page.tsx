@@ -72,7 +72,7 @@ export default async function ChatsPage() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="space-y-1">
           <h1 className="text-2xl font-semibold tracking-tight">Chats</h1>
-          <p className="text-sm text-white/70">Your recent conversations (latest activity first).</p>
+          <p className="text-sm text-ink/70">Your recent conversations (latest activity first).</p>
         </div>
         <NewConversationButton />
       </div>

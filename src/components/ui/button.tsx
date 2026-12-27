@@ -11,9 +11,9 @@ export type ButtonProps = React.ButtonHTMLAttributes<HTMLButtonElement> & {
 };
 
 const variantClasses: Record<ButtonVariant, string> = {
-  default: "bg-white text-neutral-950 hover:bg-white/90",
-  secondary: "bg-white/10 text-white hover:bg-white/15",
-  ghost: "bg-transparent text-white/80 hover:bg-white/10 hover:text-white",
+  default: "bg-ink text-on-ink hover:bg-ink/90",
+  secondary: "bg-ink/10 text-ink hover:bg-ink/15",
+  ghost: "bg-transparent text-ink/80 hover:bg-ink/10 hover:text-ink",
   danger: "bg-red-500 text-white hover:bg-red-500/90",
 };
 
@@ -34,7 +34,7 @@ export function Button({
     <button
       type={type}
       className={cn(
-        "inline-flex items-center justify-center gap-2 rounded-md font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 disabled:pointer-events-none disabled:opacity-50",
+        "inline-flex items-center justify-center gap-2 rounded-md font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/40 disabled:pointer-events-none disabled:opacity-50",
         variantClasses[variant],
         sizeClasses[size],
         className,

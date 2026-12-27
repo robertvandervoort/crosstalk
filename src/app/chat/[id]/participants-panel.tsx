@@ -137,7 +137,7 @@ export function ParticipantsPanel(props: {
 
   const availableHeaderActions = availablePage ? (
     <div className="flex items-center gap-2">
-      <span className="text-[11px] tabular-nums text-white/50">
+      <span className="text-[11px] tabular-nums text-ink-faint">
         {availablePage.total === 0 ? "0" : `${availableStart}-${availableEnd}`} of{" "}
         {availablePage.total}
       </span>
@@ -287,26 +287,26 @@ function ParticipantsCard(props: {
   const collapsed = Boolean(props.collapsible && props.collapsed);
 
   return (
-    <div className="rounded-xl border border-white/10 bg-white/5 p-4">
+    <div className="rounded-xl border border-ink/10 bg-ink/5 p-4">
       <div className="flex items-start justify-between gap-3">
         {props.collapsible ? (
           <button
             type="button"
-            className="min-w-0 flex-1 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
+            className="min-w-0 flex-1 rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/40"
             aria-label={collapsed ? `Expand ${props.title}` : `Collapse ${props.title}`}
             aria-expanded={!collapsed}
             onClick={props.onCollapsedChange}
           >
             <div className="flex items-center gap-2">
               <h2 className="text-sm font-semibold">{props.title}</h2>
-              <span className="text-xs text-white/60">{collapsed ? "▸" : "▾"}</span>
+              <span className="text-xs text-ink/60">{collapsed ? "▸" : "▾"}</span>
             </div>
-            <p className="mt-1 text-xs text-white/60">{props.subtitle}</p>
+            <p className="mt-1 text-xs text-ink/60">{props.subtitle}</p>
           </button>
         ) : (
           <div>
             <h2 className="text-sm font-semibold">{props.title}</h2>
-            <p className="mt-1 text-xs text-white/60">{props.subtitle}</p>
+            <p className="mt-1 text-xs text-ink/60">{props.subtitle}</p>
           </div>
         )}
         <div className="flex items-center gap-2">
@@ -335,7 +335,7 @@ function ParticipantsCard(props: {
                   ))}
                 </div>
               ) : (
-                <div className="rounded-lg border border-white/10 bg-black/20 p-3 text-xs text-white/50">
+                <div className="rounded-lg border border-ink/10 bg-well p-3 text-xs text-ink-faint">
                   {props.emptyHint}
                 </div>
               )}
@@ -352,7 +352,7 @@ function DroppableContainer(props: { id: string; children: React.ReactNode }) {
   return (
     <div
       ref={setNodeRef}
-      className={cn("rounded-lg p-1", isOver && "bg-white/5")}
+      className={cn("rounded-lg p-1", isOver && "bg-ink/5")}
     >
       {props.children}
     </div>
@@ -435,8 +435,8 @@ function ParticipantRow(props: {
   return (
     <div
       className={cn(
-        "rounded-lg border border-white/10 bg-black/20 px-3 py-2",
-        props.dragging && "border-white/20 bg-black/30",
+        "rounded-lg border border-ink/10 bg-well px-3 py-2",
+        props.dragging && "border-ink/20 bg-well-strong",
       )}
     >
       <div className="flex items-center justify-between gap-2">
@@ -446,7 +446,7 @@ function ParticipantRow(props: {
               type="button"
               ref={props.dragHandle.setActivatorNodeRef}
               className={cn(
-                "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-white/40 hover:bg-white/10 hover:text-white/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40",
+                "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-fainter hover:bg-ink/10 hover:text-ink/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/40",
                 props.dragging && "opacity-60",
               )}
               aria-label="Drag participant"
@@ -458,7 +458,7 @@ function ParticipantRow(props: {
             </button>
           ) : null}
 
-          <div className="truncate text-sm font-semibold text-white/90">
+          <div className="truncate text-sm font-semibold text-ink/90">
             {title}
           </div>
         </div>
@@ -466,7 +466,7 @@ function ParticipantRow(props: {
         {props.onToggleExpanded ? (
           <button
             type="button"
-            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-white/50 hover:bg-white/10 hover:text-white/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-faint hover:bg-ink/10 hover:text-ink/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/40"
             aria-label={expanded ? "Collapse details" : "Expand details"}
             aria-expanded={expanded}
             onClick={props.onToggleExpanded}
@@ -477,14 +477,14 @@ function ParticipantRow(props: {
       </div>
 
       {!expanded && desc ? (
-        <div className="mt-1 line-clamp-2 text-xs text-white/60">{desc}</div>
+        <div className="mt-1 line-clamp-2 text-xs text-ink/60">{desc}</div>
       ) : null}
 
       {expanded ? (
         <div className="mt-2 space-y-2">
-          {meta ? <div className="text-xs text-white/60">{meta}</div> : null}
+          {meta ? <div className="text-xs text-ink/60">{meta}</div> : null}
           {desc ? (
-            <div className="line-clamp-4 text-xs text-white/70">{desc}</div>
+            <div className="line-clamp-4 text-xs text-ink/70">{desc}</div>
           ) : null}
         </div>
       ) : null}

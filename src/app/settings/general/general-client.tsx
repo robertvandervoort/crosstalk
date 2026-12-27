@@ -93,22 +93,22 @@ export function GeneralClient() {
   return (
     <div className="space-y-6">
       {error ? (
-        <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200">
+        <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-danger">
           {error}
         </div>
       ) : null}
 
-      <section className="rounded-xl border border-white/10 bg-white/5 p-5">
+      <section className="rounded-xl border border-ink/10 bg-ink/5 p-5">
         <h2 className="text-base font-semibold">Your name</h2>
-        <p className="mt-1 text-sm text-white/70">
+        <p className="mt-1 text-sm text-ink/70">
           This name is shown in the chat and used in prompt attribution.
         </p>
 
         <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end">
           <label className="grid flex-1 gap-1 text-sm">
-            <span className="text-white/80">Display name</span>
+            <span className="text-ink/80">Display name</span>
             <input
-              className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+              className="h-10 rounded-md border border-ink/10 bg-well px-3 text-sm outline-none focus:border-ink/30"
               value={userName}
               onChange={(e) => setUserName(e.target.value)}
               placeholder={loading ? "Loading…" : "e.g. Ryan"}
@@ -138,9 +138,9 @@ export function GeneralClient() {
             {userNameSaving ? "Saving…" : "Save"}
           </Button>
         </div>
-        <div className="mt-6 border-t border-white/10 pt-6">
+        <div className="mt-6 border-t border-ink/10 pt-6">
           <h3 className="text-base font-semibold">About me</h3>
-          <p className="mt-1 text-sm text-white/70">
+          <p className="mt-1 text-sm text-ink/70">
             Share your preferences, background, goals, and communication style. This is injected
             into the LLM system prompt (similar to Scenarios) so agents can tailor responses to
             you.
@@ -148,10 +148,10 @@ export function GeneralClient() {
 
           <div className="mt-4 grid gap-3">
             <label className="grid gap-1 text-sm">
-              <span className="text-white/80">About me</span>
+              <span className="text-ink/80">About me</span>
               <textarea
                 ref={aboutMeRef}
-                className="min-h-28 resize-y rounded-md border border-white/10 bg-black/20 px-3 py-2 text-sm outline-none focus:border-white/30"
+                className="min-h-28 resize-y rounded-md border border-ink/10 bg-well px-3 py-2 text-sm outline-none focus:border-ink/30"
                 value={aboutMe}
                 onChange={(e) => setAboutMe(e.target.value)}
                 placeholder={
@@ -189,19 +189,19 @@ export function GeneralClient() {
             </div>
           </div>
         </div>
-        <div className="mt-6 border-t border-white/10 pt-6">
+        <div className="mt-6 border-t border-ink/10 pt-6">
           <h3 className="text-base font-semibold">Response guidelines</h3>
-          <p className="mt-1 text-sm text-white/70">
+          <p className="mt-1 text-sm text-ink/70">
             Optional. This is injected into the LLM system prompt to guide response format and
             style (for example: natural dialogue, avoid tables/lists unless asked).
           </p>
 
           <div className="mt-4 grid gap-3">
             <label className="grid gap-1 text-sm">
-              <span className="text-white/80">Response guidelines</span>
+              <span className="text-ink/80">Response guidelines</span>
               <textarea
                 ref={responseGuidelinesRef}
-                className="min-h-28 resize-y rounded-md border border-white/10 bg-black/20 px-3 py-2 text-sm outline-none focus:border-white/30"
+                className="min-h-28 resize-y rounded-md border border-ink/10 bg-well px-3 py-2 text-sm outline-none focus:border-ink/30"
                 value={responseGuidelines}
                 onChange={(e) => setResponseGuidelines(e.target.value)}
                 placeholder={
@@ -242,17 +242,17 @@ export function GeneralClient() {
           </div>
         </div>
 
-        <div className="mt-6 border-t border-white/10 pt-6">
+        <div className="mt-6 border-t border-ink/10 pt-6">
           <h3 className="text-base font-semibold">Conversation summaries</h3>
-          <p className="mt-1 text-sm text-white/70">
+          <p className="mt-1 text-sm text-ink/70">
             Control whether stored conversation summaries show up inline in the chat transcript.
           </p>
 
           <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end">
             <label className="grid flex-1 gap-1 text-sm">
-              <span className="text-white/80">Display mode</span>
+              <span className="text-ink/80">Display mode</span>
               <select
-                className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+                className="h-10 rounded-md border border-ink/10 bg-well px-3 text-sm outline-none focus:border-ink/30"
                 value={summaryDisplayMode}
                 onChange={(e) =>
                   setSummaryDisplayMode(

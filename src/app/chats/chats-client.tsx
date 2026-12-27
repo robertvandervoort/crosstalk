@@ -106,10 +106,10 @@ export function ChatsClient(props: { initialConversations: ConversationPreviewCl
   return (
     <div className="space-y-3">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <label className="flex items-center gap-2 text-sm text-white/80">
+        <label className="flex items-center gap-2 text-sm text-ink/80">
           <input
             type="checkbox"
-            className="h-4 w-4 accent-white"
+            className="h-4 w-4 accent-ink"
             checked={showArchived}
             disabled={busy}
             onChange={(e) => {
@@ -122,7 +122,7 @@ export function ChatsClient(props: { initialConversations: ConversationPreviewCl
         </label>
 
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs text-white/60">
+          <span className="text-xs text-ink/60">
             {selectedCount} selected
           </span>
           <Button
@@ -150,13 +150,13 @@ export function ChatsClient(props: { initialConversations: ConversationPreviewCl
       </div>
 
       {error ? (
-        <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200">
+        <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-danger">
           {error}
         </div>
       ) : null}
 
       {conversations.length === 0 ? (
-        <div className="rounded-xl border border-white/10 bg-white/5 p-4 text-sm text-white/70">
+        <div className="rounded-xl border border-ink/10 bg-ink/5 p-4 text-sm text-ink/70">
           {showArchived
             ? "No conversations yet. Create one to get started."
             : "No chats in this view. Create a new conversation, or toggle “Show archived chats” to include archived ones."}
@@ -197,13 +197,13 @@ export function ChatsClient(props: { initialConversations: ConversationPreviewCl
                   }
                 }}
                 className={cn(
-                  "relative cursor-pointer rounded-xl border border-white/10 bg-white/5 p-4 pl-11 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40",
-                  selected && "border-white/20 bg-white/10",
+                  "relative cursor-pointer rounded-xl border border-ink/10 bg-ink/5 p-4 pl-11 hover:bg-ink/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/40",
+                  selected && "border-ink/20 bg-ink/10",
                 )}
               >
                 <input
                   type="checkbox"
-                  className="absolute left-4 top-4 h-4 w-4 accent-white"
+                  className="absolute left-4 top-4 h-4 w-4 accent-ink"
                   checked={selected}
                   onChange={() => toggleSelected(c.id)}
                   onClick={(e) => e.stopPropagation()}
@@ -227,30 +227,30 @@ export function ChatsClient(props: { initialConversations: ConversationPreviewCl
                       />
 
                       {c.archived ? (
-                        <span className="rounded-full border border-white/10 bg-black/20 px-2 py-0.5 text-[11px] text-white/60">
+                        <span className="rounded-full border border-ink/10 bg-well px-2 py-0.5 text-[11px] text-ink/60">
                           Archived
                         </span>
                       ) : null}
                       {c.forkedFromConversationId ? (
-                        <span className="rounded-full border border-white/10 bg-black/20 px-2 py-0.5 text-[11px] text-white/70">
+                        <span className="rounded-full border border-ink/10 bg-well px-2 py-0.5 text-[11px] text-ink/70">
                           Fork
                         </span>
                       ) : null}
-                      <span className="rounded-full border border-white/10 bg-black/20 px-2 py-0.5 text-[11px] text-white/60">
+                      <span className="rounded-full border border-ink/10 bg-well px-2 py-0.5 text-[11px] text-ink/60">
                         {c.messageCount} messages
                       </span>
                     </div>
 
                     {preview ? (
-                      <p className="mt-1 line-clamp-2 text-sm text-white/70">
-                        <span className="text-white/80">{speaker}:</span> {preview}
+                      <p className="mt-1 line-clamp-2 text-sm text-ink/70">
+                        <span className="text-ink/80">{speaker}:</span> {preview}
                       </p>
                     ) : (
-                      <p className="mt-1 text-sm text-white/50">No messages yet</p>
+                      <p className="mt-1 text-sm text-ink-faint">No messages yet</p>
                     )}
                   </div>
 
-                  <div className="shrink-0 text-right text-xs text-white/50">
+                  <div className="shrink-0 text-right text-xs text-ink-faint">
                     <div>Updated</div>
                     <div className="font-mono">{c.updatedAtLabel}</div>
                   </div>

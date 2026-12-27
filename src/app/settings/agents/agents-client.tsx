@@ -136,14 +136,14 @@ export function AgentsClient() {
   return (
     <div className="space-y-6">
       {error ? (
-        <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-200">
+        <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-danger">
           {error}
         </div>
       ) : null}
 
-      <section className="rounded-xl border border-white/10 bg-white/5 p-5">
+      <section className="rounded-xl border border-ink/10 bg-ink/5 p-5">
         <h2 className="text-base font-semibold">Agents (characters)</h2>
-        <p className="mt-1 text-sm text-white/70">
+        <p className="mt-1 text-sm text-ink/70">
           Agents define the character/persona, model selection, and prompt. Many agents can reuse
           the same endpoint.
         </p>
@@ -165,7 +165,7 @@ export function AgentsClient() {
         </div>
 
         {!endpoints.length ? (
-          <p className="mt-2 text-xs text-white/50">
+          <p className="mt-2 text-xs text-ink-faint">
             {systemEndpointId
               ? "No agent endpoints yet. Add one in Settings → Endpoints (below the System Endpoint), then create agents that reuse it."
               : "Add an endpoint first, then create agents that reuse it."}
@@ -208,9 +208,9 @@ export function AgentsClient() {
           >
             <div className="grid gap-2 sm:grid-cols-2">
               <label className="grid gap-1 text-sm">
-                <span className="text-white/80">Agent name</span>
+                <span className="text-ink/80">Agent name</span>
                 <input
-                  className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+                  className="h-10 rounded-md border border-ink/10 bg-well px-3 text-sm outline-none focus:border-ink/30"
                   value={agentDraft.name}
                   onChange={(e) => setAgentDraft((d) => ({ ...d, name: e.target.value }))}
                   placeholder="e.g. Jeff"
@@ -219,9 +219,9 @@ export function AgentsClient() {
               </label>
 
               <label className="grid gap-1 text-sm">
-                <span className="text-white/80">Endpoint</span>
+                <span className="text-ink/80">Endpoint</span>
                 <select
-                  className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+                  className="h-10 rounded-md border border-ink/10 bg-well px-3 text-sm outline-none focus:border-ink/30"
                   value={agentDraft.endpointId}
                   onChange={(e) =>
                     setAgentDraft((d) => ({
@@ -246,10 +246,10 @@ export function AgentsClient() {
 
             <div className="grid gap-2 sm:grid-cols-2">
               <label className="grid gap-1 text-sm">
-                <span className="text-white/80">Model</span>
+                <span className="text-ink/80">Model</span>
                 {agentDraft.endpointId && modelsByEndpointId[agentDraft.endpointId] ? (
                   <select
-                    className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+                    className="h-10 rounded-md border border-ink/10 bg-well px-3 text-sm outline-none focus:border-ink/30"
                     value={agentDraft.selectedModel}
                     onChange={(e) => setAgentDraft((d) => ({ ...d, selectedModel: e.target.value }))}
                   >
@@ -261,8 +261,8 @@ export function AgentsClient() {
                     ))}
                   </select>
                 ) : (
-                  <div className="flex h-10 items-center justify-between gap-3 rounded-md border border-white/10 bg-black/20 px-3 text-sm">
-                    <span className="text-white/50">
+                  <div className="flex h-10 items-center justify-between gap-3 rounded-md border border-ink/10 bg-well px-3 text-sm">
+                    <span className="text-ink-faint">
                       {agentDraft.endpointId ? "Load models to select" : "Select endpoint first"}
                     </span>
                     <Button
@@ -279,9 +279,9 @@ export function AgentsClient() {
               </label>
 
               <label className="grid gap-1 text-sm">
-                <span className="text-white/80">Context window (tokens)</span>
+                <span className="text-ink/80">Context window (tokens)</span>
                 <input
-                  className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+                  className="h-10 rounded-md border border-ink/10 bg-well px-3 text-sm outline-none focus:border-ink/30"
                   value={agentDraft.contextWindowTokens}
                   onChange={(e) => setAgentDraft((d) => ({ ...d, contextWindowTokens: e.target.value }))}
                   placeholder="(optional)"
@@ -293,11 +293,11 @@ export function AgentsClient() {
             <div className="grid gap-4">
               <div className="grid gap-1 text-sm">
                 <div className="flex items-baseline justify-between gap-3">
-                  <span className="text-white/80">Temperature</span>
+                  <span className="text-ink/80">Temperature</span>
                   {(() => {
                     const temp = clampNumber(Number(agentDraft.temperature || 0.7), 0, 2);
                     return (
-                      <span className="text-xs text-white/60">
+                      <span className="text-xs text-ink/60">
                         {formatTemperature(temp)} — {temperaturePersona(temp)}
                       </span>
                     );
@@ -321,7 +321,7 @@ export function AgentsClient() {
                     min={0}
                     max={2}
                     step={0.01}
-                    className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+                    className="h-10 rounded-md border border-ink/10 bg-well px-3 text-sm outline-none focus:border-ink/30"
                     value={agentDraft.temperature}
                     onChange={(e) => setAgentDraft((d) => ({ ...d, temperature: e.target.value }))}
                     onBlur={() => {
@@ -335,9 +335,9 @@ export function AgentsClient() {
               </div>
 
               <label className="grid gap-1 text-sm sm:max-w-[320px]">
-                <span className="text-white/80">Response limit (tokens)</span>
+                <span className="text-ink/80">Response limit (tokens)</span>
                 <input
-                  className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+                  className="h-10 rounded-md border border-ink/10 bg-well px-3 text-sm outline-none focus:border-ink/30"
                   value={agentDraft.maxResponseTokens}
                   onChange={(e) => setAgentDraft((d) => ({ ...d, maxResponseTokens: e.target.value }))}
                   placeholder="(optional)"
@@ -347,9 +347,9 @@ export function AgentsClient() {
             </div>
 
             <label className="grid gap-1 text-sm">
-              <span className="text-white/80">System prompt</span>
+              <span className="text-ink/80">System prompt</span>
               <textarea
-                className="min-h-24 rounded-md border border-white/10 bg-black/20 px-3 py-2 text-sm outline-none focus:border-white/30"
+                className="min-h-24 rounded-md border border-ink/10 bg-well px-3 py-2 text-sm outline-none focus:border-ink/30"
                 value={agentDraft.systemPrompt}
                 onChange={(e) => setAgentDraft((d) => ({ ...d, systemPrompt: e.target.value }))}
                 placeholder="You are…"
@@ -357,9 +357,9 @@ export function AgentsClient() {
             </label>
 
             <label className="grid gap-1 text-sm">
-              <span className="text-white/80">Character description</span>
+              <span className="text-ink/80">Character description</span>
               <textarea
-                className="min-h-20 rounded-md border border-white/10 bg-black/20 px-3 py-2 text-sm outline-none focus:border-white/30"
+                className="min-h-20 rounded-md border border-ink/10 bg-well px-3 py-2 text-sm outline-none focus:border-ink/30"
                 value={agentDraft.characterDescription}
                 onChange={(e) =>
                   setAgentDraft((d) => ({ ...d, characterDescription: e.target.value }))
@@ -368,10 +368,10 @@ export function AgentsClient() {
               />
             </label>
 
-            <label className="flex items-center gap-2 text-sm text-white/80">
+            <label className="flex items-center gap-2 text-sm text-ink/80">
               <input
                 type="checkbox"
-                className="h-4 w-4 accent-white"
+                className="h-4 w-4 accent-ink"
                 checked={agentDraft.enabled}
                 onChange={(e) => setAgentDraft((d) => ({ ...d, enabled: e.target.checked }))}
               />
@@ -410,9 +410,9 @@ export function AgentsClient() {
           </div>
 
           {loading ? (
-            <div className="text-sm text-white/60">Loading…</div>
+            <div className="text-sm text-ink/60">Loading…</div>
           ) : agents.length === 0 ? (
-            <div className="text-sm text-white/60">No agents yet.</div>
+            <div className="text-sm text-ink/60">No agents yet.</div>
           ) : (
             <div className="grid gap-4">
               {agentsSorted.map((a) => (
@@ -460,17 +460,17 @@ function AgentCard(props: {
   }, [a.id, a.temperature]);
 
   return (
-    <div className="min-w-0 rounded-xl border border-white/10 bg-white/5 p-5">
+    <div className="min-w-0 rounded-xl border border-ink/10 bg-ink/5 p-5">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h4 className="truncate text-base font-semibold">
             {a.name}
             {!props.expanded && desc ? (
-              <span className="ml-2 font-normal text-white/60">— {desc}</span>
+              <span className="ml-2 font-normal text-ink/60">— {desc}</span>
             ) : null}
           </h4>
           {props.expanded ? (
-            <p className="mt-1 text-xs text-white/50">
+            <p className="mt-1 text-xs text-ink-faint">
               ID: {a.id}
             </p>
           ) : null}
@@ -478,7 +478,7 @@ function AgentCard(props: {
 
         <button
           type="button"
-          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-white/60 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink/60 hover:bg-ink/10 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/40"
           aria-label={props.expanded ? "Collapse details" : "Expand details"}
           aria-expanded={props.expanded}
           onClick={props.onToggleExpanded}
@@ -490,11 +490,11 @@ function AgentCard(props: {
       {props.expanded ? (
         <>
           <div className="mt-3 flex flex-wrap items-center gap-2">
-            <span className="rounded-full border border-white/10 bg-black/20 px-2 py-0.5 text-xs text-white/70">
+            <span className="rounded-full border border-ink/10 bg-well px-2 py-0.5 text-xs text-ink/70">
               {a.endpoint.name} ({providerLabel(a.endpoint.providerType)})
             </span>
             {a.selectedModel ? (
-              <span className="rounded-full border border-white/10 bg-black/20 px-2 py-0.5 text-xs text-white/70">
+              <span className="rounded-full border border-ink/10 bg-well px-2 py-0.5 text-xs text-ink/70">
                 {a.selectedModel}
               </span>
             ) : null}
@@ -511,18 +511,18 @@ function AgentCard(props: {
 
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
             <label className="grid gap-1 text-sm">
-              <span className="text-white/80">Agent name</span>
+              <span className="text-ink/80">Agent name</span>
               <input
-                className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+                className="h-10 rounded-md border border-ink/10 bg-well px-3 text-sm outline-none focus:border-ink/30"
                 defaultValue={a.name}
                 onBlur={(e) => props.onPatch({ name: e.target.value })}
               />
             </label>
 
             <label className="grid gap-1 text-sm">
-              <span className="text-white/80">Endpoint</span>
+              <span className="text-ink/80">Endpoint</span>
               <select
-                className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+                className="h-10 rounded-md border border-ink/10 bg-well px-3 text-sm outline-none focus:border-ink/30"
                 value={a.endpointId}
                 onChange={(e) => props.onPatch({ endpointId: e.target.value, selectedModel: null })}
               >
@@ -535,10 +535,10 @@ function AgentCard(props: {
             </label>
 
             <label className="grid gap-1 text-sm">
-              <span className="text-white/80">Model</span>
+              <span className="text-ink/80">Model</span>
               {models ? (
                 <select
-                  className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+                  className="h-10 rounded-md border border-ink/10 bg-well px-3 text-sm outline-none focus:border-ink/30"
                   value={a.selectedModel ?? ""}
                   onChange={(e) => props.onPatch({ selectedModel: e.target.value || null })}
                 >
@@ -550,19 +550,19 @@ function AgentCard(props: {
                   ))}
                 </select>
               ) : (
-                <div className="flex h-10 items-center justify-between gap-3 rounded-md border border-white/10 bg-black/20 px-3 text-sm">
-                  <span className={a.selectedModel ? "text-white/80" : "text-white/50"}>
+                <div className="flex h-10 items-center justify-between gap-3 rounded-md border border-ink/10 bg-well px-3 text-sm">
+                  <span className={a.selectedModel ? "text-ink/80" : "text-ink-faint"}>
                     {a.selectedModel ?? "(none selected)"}
                   </span>
-                  <span className="text-xs text-white/40">Load models to change</span>
+                  <span className="text-xs text-ink-fainter">Load models to change</span>
                 </div>
               )}
             </label>
 
             <label className="grid gap-1 text-sm">
-              <span className="text-white/80">Enabled</span>
+              <span className="text-ink/80">Enabled</span>
               <select
-                className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+                className="h-10 rounded-md border border-ink/10 bg-well px-3 text-sm outline-none focus:border-ink/30"
                 value={a.enabled ? "true" : "false"}
                 onChange={(e) => props.onPatch({ enabled: e.target.value === "true" })}
               >
@@ -572,9 +572,9 @@ function AgentCard(props: {
             </label>
 
             <label className="grid gap-1 text-sm">
-              <span className="text-white/80">Context window (tokens)</span>
+              <span className="text-ink/80">Context window (tokens)</span>
               <input
-                className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+                className="h-10 rounded-md border border-ink/10 bg-well px-3 text-sm outline-none focus:border-ink/30"
                 defaultValue={a.contextWindowTokens ?? ""}
                 placeholder="(optional)"
                 inputMode="numeric"
@@ -586,9 +586,9 @@ function AgentCard(props: {
             </label>
 
             <label className="grid gap-1 text-sm">
-              <span className="text-white/80">Response limit (tokens)</span>
+              <span className="text-ink/80">Response limit (tokens)</span>
               <input
-                className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+                className="h-10 rounded-md border border-ink/10 bg-well px-3 text-sm outline-none focus:border-ink/30"
                 defaultValue={a.maxResponseTokens ?? ""}
                 placeholder="(optional)"
                 inputMode="numeric"
@@ -601,13 +601,13 @@ function AgentCard(props: {
 
             <div className="grid gap-1 text-sm sm:col-span-2">
               <div className="flex items-baseline justify-between gap-3">
-                <span className="text-white/80">Temperature</span>
+                <span className="text-ink/80">Temperature</span>
                 {(() => {
                   const temp = tempDraft.trim() ? clampNumber(Number(tempDraft), 0, 2) : 0.7;
                   return (
-                    <span className="text-xs text-white/60">
+                    <span className="text-xs text-ink/60">
                       {formatTemperature(temp)} — {temperaturePersona(temp)}
-                      {!tempDraft.trim() ? <span className="text-white/40"> (unset)</span> : null}
+                      {!tempDraft.trim() ? <span className="text-ink-fainter"> (unset)</span> : null}
                     </span>
                   );
                 })()}
@@ -635,7 +635,7 @@ function AgentCard(props: {
                   min={0}
                   max={2}
                   step={0.01}
-                  className="h-10 rounded-md border border-white/10 bg-black/20 px-3 text-sm outline-none focus:border-white/30"
+                  className="h-10 rounded-md border border-ink/10 bg-well px-3 text-sm outline-none focus:border-ink/30"
                   value={tempDraft}
                   onChange={(e) => setTempDraft(e.target.value)}
                   placeholder="(optional)"
@@ -659,18 +659,18 @@ function AgentCard(props: {
 
           <div className="mt-4 grid gap-4">
             <label className="grid gap-1 text-sm">
-              <span className="text-white/80">System prompt</span>
+              <span className="text-ink/80">System prompt</span>
               <textarea
-                className="min-h-24 rounded-md border border-white/10 bg-black/20 px-3 py-2 text-sm outline-none focus:border-white/30"
+                className="min-h-24 rounded-md border border-ink/10 bg-well px-3 py-2 text-sm outline-none focus:border-ink/30"
                 defaultValue={a.systemPrompt}
                 onBlur={(e) => props.onPatch({ systemPrompt: e.target.value })}
               />
             </label>
 
             <label className="grid gap-1 text-sm">
-              <span className="text-white/80">Character description</span>
+              <span className="text-ink/80">Character description</span>
               <textarea
-                className="min-h-20 rounded-md border border-white/10 bg-black/20 px-3 py-2 text-sm outline-none focus:border-white/30"
+                className="min-h-20 rounded-md border border-ink/10 bg-well px-3 py-2 text-sm outline-none focus:border-ink/30"
                 defaultValue={a.characterDescription}
                 onBlur={(e) => props.onPatch({ characterDescription: e.target.value })}
               />

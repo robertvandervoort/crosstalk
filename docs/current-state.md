@@ -1,6 +1,6 @@
 # Crosstalk — Current state
 
-Last updated: 2026-12-27 00:21:54 CST
+Last updated: 2026-12-27 00:27:38 CST
 
 ## High-level
 
@@ -245,7 +245,10 @@ If configured in Settings > Autopilot, the chat client reacts to `autopilot_stop
 
 Reference: `src/app/**`
 
-- UI theme follows `prefers-color-scheme` (no in-app toggle). `src/app/global.css` sets `color-scheme` accordingly so native form controls (notably `<select>` menus) render correctly in dark mode on Windows Chrome.
+- **Light/dark theme** (added 2026-12-27 00:27 CST): follows the OS preference until the user picks a mode with the header switch (`src/components/theme-toggle.tsx`); the choice is saved per browser in `localStorage` (`crosstalk-theme`).
+  - `src/lib/theme.ts` provides an inline `<head>` script that sets `data-theme` on `<html>` before first paint. `src/app/global.css` defines the colors per theme and sets `color-scheme` so native controls (notably `<select>` menus) match.
+  - Use the theme tokens (`text-ink/70`, `border-ink/10`, `bg-well`, `bg-background`, `text-on-ink`, `text-danger`, ...) in components, not literal `white`/`black` classes, which are unreadable in one of the themes. Exceptions: modal backdrops and text on the red danger button.
+  - Coverage: `tests/e2e/theme.spec.ts` checks text contrast (4.5:1) on settings and chat pages in both themes, plus switch behavior and persistence.
 - System Endpoint setup requires a valid Base URL before **Connect** becomes enabled; Connect is positioned between the Base URL/API key inputs and the model selector to keep the flow obvious.
 - Agent endpoint creation likewise keeps **Connect** disabled until Base URL validation passes (where applicable), and presents Connect as a centered call-to-action between the connection inputs and the status box.
 

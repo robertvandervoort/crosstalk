@@ -25,7 +25,7 @@ export function SettingsNav() {
             aria-current={active ? "page" : undefined}
             className={[
               "rounded-lg px-3 py-2 text-sm transition",
-              active ? "bg-white/10 text-white" : "text-white/70 hover:bg-white/10 hover:text-white",
+              active ? "bg-ink/10 text-ink" : "text-ink/70 hover:bg-ink/10 hover:text-ink",
             ].join(" ")}
           >
             {item.label}

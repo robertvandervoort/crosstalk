@@ -7,14 +7,14 @@ export default function SettingsLayout({ children }: { children: ReactNode }) {
     <div className="space-y-6">
       <div className="space-y-2">
         <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
-        <p className="text-sm text-white/70">
+        <p className="text-sm text-ink/70">
           Configure endpoints (connections), agents (characters), scenarios, and autopilot behavior.
         </p>
       </div>
 
       <div className="grid gap-4 lg:grid-cols-[260px_1fr]">
         <aside className="space-y-4">
-          <div className="rounded-xl border border-white/10 bg-white/5 p-2">
+          <div className="rounded-xl border border-ink/10 bg-ink/5 p-2">
             <SettingsNav />
           </div>
         </aside>
