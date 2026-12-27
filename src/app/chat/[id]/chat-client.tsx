@@ -3,11 +3,15 @@
 import * as React from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
+import rehypeKatex from "rehype-katex";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
+import "katex/dist/katex.min.css";
 
 import { Button } from "@/components/ui/button";
 import { ConversationTitleEditor } from "@/components/conversation-title-editor";
+import { normalizeMathDelimiters } from "@/lib/markdown/math";
 import {
   ParticipantsPanel,
   type AvailableParticipantsPageInfo,
@@ -115,7 +119,7 @@ function normalizeMarkdownForDisplay(raw: string): string {
     lines[i + 1] = `|${fixed.join("|")}|`;
   }
   s = lines.join("\n");
-  return s;
+  return normalizeMathDelimiters(s);
 }
 
 const SANITIZE_SCHEMA = {
@@ -132,6 +136,11 @@ const SANITIZE_SCHEMA = {
       "td",
     ]),
   ).filter((t) => !["img", "video", "audio", "iframe", "object", "embed"].includes(String(t))),
+  attributes: {
+    ...defaultSchema.attributes,
+    // remark-math marks formulas with these classes; rehype-katex needs them.
+    code: [["className", /^language-./, "math-inline", "math-display"]],
+  },
 } as any;
 
 function ingestSummaryDebugEvent(payload: unknown) {
@@ -152,8 +161,13 @@ const MarkdownMessage = React.memo(function MarkdownMessage({ content }: { conte
   return (
     <div className="break-words text-sm leading-6">
       <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        rehypePlugins={[rehypeRaw, [rehypeSanitize, SANITIZE_SCHEMA]]}
+        remarkPlugins={[remarkGfm, [remarkMath, { singleDollarTextMath: false }]]}
+        // KaTeX runs after sanitizing: model HTML is still cleaned, KaTeX's own markup is kept.
+        rehypePlugins={[
+          rehypeRaw,
+          [rehypeSanitize, SANITIZE_SCHEMA],
+          [rehypeKatex, { strict: "ignore", errorColor: "var(--danger)" }],
+        ]}
         components={{
           p: ({ children }) => <p className="my-2">{children}</p>,
           a: ({ children, href }) => (

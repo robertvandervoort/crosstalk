@@ -1,6 +1,6 @@
 # Crosstalk — Current state
 
-Last updated: 2026-12-27 00:27:38 CST
+Last updated: 2026-12-27 01:10:08 CST
 
 ## High-level
 
@@ -249,6 +249,11 @@ Reference: `src/app/**`
   - `src/lib/theme.ts` provides an inline `<head>` script that sets `data-theme` on `<html>` before first paint. `src/app/global.css` defines the colors per theme and sets `color-scheme` so native controls (notably `<select>` menus) match.
   - Use the theme tokens (`text-ink/70`, `border-ink/10`, `bg-well`, `bg-background`, `text-on-ink`, `text-danger`, ...) in components, not literal `white`/`black` classes, which are unreadable in one of the themes. Exceptions: modal backdrops and text on the red danger button.
   - Coverage: `tests/e2e/theme.spec.ts` checks text contrast (4.5:1) on settings and chat pages in both themes, plus switch behavior and persistence.
+- **Math in chat** (added 2026-12-27 01:10 CST): LaTeX in assistant messages and summaries is typeset with KaTeX (`remark-math` + `rehype-katex`). Display-only; stored messages are unchanged.
+  - `src/lib/markdown/math.ts` rewrites `\(...\)` and `\[...\]` to `$$` math before Markdown parsing and skips code. Single-dollar `$...$` is not supported, so prices are not mistaken for math.
+  - KaTeX runs after HTML sanitizing. Keep the `katex` version in `package.json` in step with the one `rehype-katex` uses, since the stylesheet comes from it.
+  - Text is shown raw while a reply is streaming and typeset when it finishes.
+  - Coverage: `src/lib/markdown/math.test.ts`, `tests/e2e/math.spec.ts`.
 - System Endpoint setup requires a valid Base URL before **Connect** becomes enabled; Connect is positioned between the Base URL/API key inputs and the model selector to keep the flow obvious.
 - Agent endpoint creation likewise keeps **Connect** disabled until Base URL validation passes (where applicable), and presents Connect as a centered call-to-action between the connection inputs and the status box.
 
