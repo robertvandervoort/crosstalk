@@ -1,8 +1,20 @@
-import type { Agent, Endpoint, EndpointProviderType } from "@prisma/client";
+import type { EndpointProviderType, Prisma } from "@prisma/client";
 
 import { prisma } from "@/lib/db";
 
-export type AgentPublic = {
+/** Character card fields that are edited together with the agent. */
+export type AgentCharacterFields = {
+  nickname: string | null;
+  exampleDialogue: string;
+  postHistoryInstructions: string;
+  greetings: string[];
+  groupGreetings: string[];
+  creatorNotes: string;
+  tags: string[];
+  defaultScenarioId: string | null;
+};
+
+export type AgentPublic = AgentCharacterFields & {
   id: string;
   endpointId: string;
   name: string;
@@ -16,6 +28,10 @@ export type AgentPublic = {
   sortOrder: number;
   createdAt: Date;
   updatedAt: Date;
+  sourceFormat: string | null;
+  /** Changes with the portrait, so it doubles as a cache key. Null when there is none. */
+  avatarVersion: number | null;
+  lorebookIds: string[];
   endpoint: {
     id: string;
     name: string;
@@ -25,7 +41,8 @@ export type AgentPublic = {
   };
 };
 
-export type AgentCreateInput = {
+export type AgentCreateInput = Partial<AgentCharacterFields> & {
+  lorebookIds?: string[];
   endpointId: string;
   name: string;
   characterDescription?: string | null;
@@ -40,7 +57,38 @@ export type AgentCreateInput = {
 
 export type AgentUpdateInput = Partial<AgentCreateInput>;
 
-function toPublic(agent: Agent & { endpoint: Endpoint }): AgentPublic {
+// Image bytes and the original card can be large, so neither is loaded here.
+const publicQuery = {
+  omit: { sourceCard: true },
+  include: {
+    endpoint: true,
+    avatar: { select: { updatedAt: true } },
+    lorebooks: { select: { lorebookId: true }, orderBy: { sortOrder: "asc" } },
+  },
+} satisfies Prisma.AgentDefaultArgs;
+
+/** Reads character fields from a request body, skipping any that are absent. */
+export function readCharacterFields(
+  body: Record<string, unknown>,
+): Partial<AgentCharacterFields> & { lorebookIds?: string[] } {
+  const out: Partial<AgentCharacterFields> & { lorebookIds?: string[] } = {};
+  const strings = (v: unknown) =>
+    Array.isArray(v) ? v.map((s) => String(s).trim()).filter(Boolean) : [];
+  if (body.nickname !== undefined) out.nickname = String(body.nickname ?? "").trim() || null;
+  if (body.defaultScenarioId !== undefined)
+    out.defaultScenarioId = body.defaultScenarioId ? String(body.defaultScenarioId) : null;
+  for (const key of ["exampleDialogue", "postHistoryInstructions", "creatorNotes"] as const)
+    if (body[key] !== undefined) out[key] = String(body[key] ?? "");
+  for (const key of ["greetings", "groupGreetings", "tags", "lorebookIds"] as const)
+    if (body[key] !== undefined) out[key] = strings(body[key]);
+  return out;
+}
+
+function lorebookLinks(ids: string[]) {
+  return Array.from(new Set(ids)).map((lorebookId, sortOrder) => ({ lorebookId, sortOrder }));
+}
+
+function toPublic(agent: Prisma.AgentGetPayload<typeof publicQuery>): AgentPublic {
   return {
     id: agent.id,
     endpointId: agent.endpointId,
@@ -49,12 +97,23 @@ function toPublic(agent: Agent & { endpoint: Endpoint }): AgentPublic {
     systemPrompt: agent.systemPrompt,
     selectedModel: agent.selectedModel,
     contextWindowTokens: agent.contextWindowTokens,
-    temperature: (agent as any).temperature ?? null,
-    maxResponseTokens: (agent as any).maxResponseTokens ?? null,
+    temperature: agent.temperature ?? null,
+    maxResponseTokens: agent.maxResponseTokens ?? null,
     enabled: agent.enabled,
     sortOrder: agent.sortOrder,
     createdAt: agent.createdAt,
     updatedAt: agent.updatedAt,
+    nickname: agent.nickname,
+    exampleDialogue: agent.exampleDialogue,
+    postHistoryInstructions: agent.postHistoryInstructions,
+    greetings: agent.greetings,
+    groupGreetings: agent.groupGreetings,
+    creatorNotes: agent.creatorNotes,
+    tags: agent.tags,
+    defaultScenarioId: agent.defaultScenarioId,
+    sourceFormat: agent.sourceFormat,
+    avatarVersion: agent.avatar?.updatedAt.getTime() ?? null,
+    lorebookIds: agent.lorebooks.map((l) => l.lorebookId),
     endpoint: {
       id: agent.endpoint.id,
       name: agent.endpoint.name,
@@ -67,7 +126,7 @@ function toPublic(agent: Agent & { endpoint: Endpoint }): AgentPublic {
 
 export async function listAgentsPublic(): Promise<AgentPublic[]> {
   const agents = await prisma.agent.findMany({
-    include: { endpoint: true },
+    ...publicQuery,
     orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
   });
   return agents.map(toPublic);
@@ -76,7 +135,7 @@ export async function listAgentsPublic(): Promise<AgentPublic[]> {
 export async function getAgentPublic(id: string): Promise<AgentPublic | null> {
   const agent = await prisma.agent.findUnique({
     where: { id },
-    include: { endpoint: true },
+    ...publicQuery,
   });
   return agent ? toPublic(agent) : null;
 }
@@ -102,8 +161,17 @@ export async function createAgent(input: AgentCreateInput): Promise<AgentPublic>
       maxResponseTokens: input.maxResponseTokens ?? null,
       enabled: input.enabled ?? true,
       sortOrder: input.sortOrder ?? 0,
+      nickname: input.nickname ?? null,
+      exampleDialogue: input.exampleDialogue ?? "",
+      postHistoryInstructions: input.postHistoryInstructions ?? "",
+      greetings: input.greetings ?? [],
+      groupGreetings: input.groupGreetings ?? [],
+      creatorNotes: input.creatorNotes ?? "",
+      tags: input.tags ?? [],
+      defaultScenarioId: input.defaultScenarioId ?? null,
+      lorebooks: { create: lorebookLinks(input.lorebookIds ?? []) },
     },
-    include: { endpoint: true },
+    ...publicQuery,
   });
 
   return toPublic(agent);
@@ -133,10 +201,14 @@ export async function updateAgent(
   if (patch.enabled !== undefined) data.enabled = Boolean(patch.enabled);
   if (patch.sortOrder !== undefined) data.sortOrder = Number(patch.sortOrder);
 
+  const { lorebookIds, ...character } = readCharacterFields(patch);
+  Object.assign(data, character);
+  if (lorebookIds) data.lorebooks = { deleteMany: {}, create: lorebookLinks(lorebookIds) };
+
   const agent = await prisma.agent.update({
     where: { id },
     data,
-    include: { endpoint: true },
+    ...publicQuery,
   });
 
   return toPublic(agent);

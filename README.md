@@ -14,6 +14,7 @@ The UI is served on **port 54321**.
   - Pick which endpoint the agent uses
   - Pick a model from a fetched **model list**
   - Set a **per-agent system prompt**
+  - **Import character cards** from a file or link (SillyTavern/Chub/RisuAI PNG or JSON, CHARX, Backyard AI, LobeHub, Open WebUI) with portraits, scenarios, greetings and lorebooks, and **export** agents as PNG or JSON cards
   - Set a **character description** (display + participant selection)
 - **Test** endpoint connectivity (shows status + last tested time).
 - Run a conversation where:
@@ -113,6 +114,8 @@ Agents:
 - `GET /api/agents/:id`
 - `PATCH /api/agents/:id`
 - `DELETE /api/agents/:id`
+- `POST /api/agents/import` (character cards; see `docs/current-state.md`)
+- `GET /api/agents/:id/export`
 
 Conversations:
 - `GET /api/conversations`

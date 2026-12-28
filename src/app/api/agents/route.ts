@@ -1,4 +1,4 @@
-import { createAgent, listAgentsPublic } from "@/lib/repos/agents";
+import { createAgent, listAgentsPublic, readCharacterFields } from "@/lib/repos/agents";
 
 export const runtime = "nodejs";
 
@@ -14,6 +14,7 @@ export async function POST(request: Request) {
   const name = typeof body.name === "string" ? body.name : "";
 
   const agent = await createAgent({
+    ...readCharacterFields(body),
     endpointId,
     name,
     characterDescription:

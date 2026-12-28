@@ -1,4 +1,9 @@
-import { deleteAgent, getAgentPublic, updateAgent } from "@/lib/repos/agents";
+import {
+  deleteAgent,
+  getAgentPublic,
+  readCharacterFields,
+  updateAgent,
+} from "@/lib/repos/agents";
 
 export const runtime = "nodejs";
 
@@ -19,7 +24,7 @@ export async function PATCH(
   const { id } = await params;
   const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
 
-  const patch: Record<string, unknown> = {};
+  const patch: Record<string, unknown> = readCharacterFields(body);
   if (body.endpointId !== undefined) patch.endpointId = String(body.endpointId);
   if (body.name !== undefined) patch.name = String(body.name);
   if (body.characterDescription !== undefined)

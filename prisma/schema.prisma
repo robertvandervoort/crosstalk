@@ -36,47 +36,131 @@ enum ConversationSummaryTrigger {
 }
 
 model Endpoint {
-  id                 String               @id @default(cuid())
-  name               String
-  providerType       EndpointProviderType
-  baseUrl            String?
-  enabled            Boolean              @default(true)
-  sortOrder          Int                  @default(0)
+  id           String               @id @default(cuid())
+  name         String
+  providerType EndpointProviderType
+  baseUrl      String?
+  enabled      Boolean              @default(true)
+  sortOrder    Int                  @default(0)
 
-  apiKeyCiphertext   Bytes?
-  apiKeyNonce        Bytes?
-  apiKeyTag          Bytes?
+  apiKeyCiphertext Bytes?
+  apiKeyNonce      Bytes?
+  apiKeyTag        Bytes?
 
-  createdAt          DateTime             @default(now())
-  updatedAt          DateTime             @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
-  messages           Message[]
-  agents             Agent[]
+  messages Message[]
+  agents   Agent[]
 
   @@index([enabled, sortOrder])
 }
 
 model Agent {
-  id                 String    @id @default(cuid())
-  endpointId         String
-  name               String
-  characterDescription String  @default("")
-  systemPrompt       String    @default("")
-  selectedModel      String?
-  contextWindowTokens Int?
-  temperature        Float?
-  maxResponseTokens  Int?
-  enabled            Boolean   @default(true)
-  sortOrder          Int       @default(0)
-  createdAt          DateTime  @default(now())
-  updatedAt          DateTime  @updatedAt
+  id                   String   @id @default(cuid())
+  endpointId           String
+  name                 String
+  characterDescription String   @default("")
+  systemPrompt         String   @default("")
+  selectedModel        String?
+  contextWindowTokens  Int?
+  temperature          Float?
+  maxResponseTokens    Int?
+  enabled              Boolean  @default(true)
+  sortOrder            Int      @default(0)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
 
-  endpoint           Endpoint  @relation(fields: [endpointId], references: [id], onDelete: Cascade)
-  messages           Message[]
-  participants       ConversationParticipant[]
+  // Character card fields. Macros such as {{char}} are stored as written and
+  // expanded when a prompt is built.
+  nickname                String?
+  exampleDialogue         String   @default("")
+  postHistoryInstructions String   @default("")
+  greetings               String[] @default([])
+  groupGreetings          String[] @default([])
+  creatorNotes            String   @default("")
+  tags                    String[] @default([])
+  // Used when the conversation has no scenario of its own.
+  defaultScenarioId       String?
+  // Where the agent was imported from, and the untouched source card.
+  sourceFormat            String?
+  sourceCard              Json?
+
+  endpoint        Endpoint                  @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+  defaultScenario Scenario?                 @relation(fields: [defaultScenarioId], references: [id], onDelete: SetNull)
+  avatar          AgentAvatar?
+  lorebooks       AgentLorebook[]
+  messages        Message[]
+  participants    ConversationParticipant[]
 
   @@index([enabled, sortOrder])
   @@index([endpointId])
+  @@index([defaultScenarioId])
+}
+
+// Kept out of Agent so listing agents never loads image bytes.
+model AgentAvatar {
+  agentId   String   @id
+  mimeType  String
+  data      Bytes
+  updatedAt DateTime @updatedAt
+
+  agent Agent @relation(fields: [agentId], references: [id], onDelete: Cascade)
+}
+
+model Lorebook {
+  id                String   @id @default(cuid())
+  name              String
+  description       String   @default("")
+  enabled           Boolean  @default(true)
+  // Global lorebooks apply to every agent, linked or not.
+  isGlobal          Boolean  @default(false)
+  scanDepth         Int?
+  tokenBudget       Int?
+  recursiveScanning Boolean  @default(false)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  entries LorebookEntry[]
+  agents  AgentLorebook[]
+
+  @@index([enabled, isGlobal])
+}
+
+model LorebookEntry {
+  id             String   @id @default(cuid())
+  lorebookId     String
+  name           String   @default("")
+  keys           String[] @default([])
+  secondaryKeys  String[] @default([])
+  content        String   @default("")
+  enabled        Boolean  @default(true)
+  constant       Boolean  @default(false)
+  selective      Boolean  @default(false)
+  useRegex       Boolean  @default(false)
+  caseSensitive  Boolean  @default(false)
+  insertionOrder Int      @default(100)
+  priority       Int?
+  // "before_char" or "after_char"
+  position       String   @default("before_char")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  lorebook Lorebook @relation(fields: [lorebookId], references: [id], onDelete: Cascade)
+
+  @@index([lorebookId, insertionOrder])
+}
+
+model AgentLorebook {
+  agentId    String
+  lorebookId String
+  sortOrder  Int    @default(0)
+
+  agent    Agent    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  lorebook Lorebook @relation(fields: [lorebookId], references: [id], onDelete: Cascade)
+
+  @@id([agentId, lorebookId])
+  @@index([lorebookId])
 }
 
 model AppSetting {
@@ -87,11 +171,11 @@ model AppSetting {
 }
 
 model Conversation {
-  id        String    @id @default(cuid())
+  id        String   @id @default(cuid())
   title     String?
-  archived  Boolean   @default(false)
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
+  archived  Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   // Fork provenance (new conversation created from an earlier point in another conversation).
   forkedFromConversationId String?
@@ -99,14 +183,14 @@ model Conversation {
 
   scenarioId String?
 
-  messages  Message[] @relation("ConversationMessages")
-  runs      Run[]
+  messages     Message[]                 @relation("ConversationMessages")
+  runs         Run[]
   participants ConversationParticipant[]
-  summaries ConversationSummary[]
+  summaries    ConversationSummary[]
 
   scenario Scenario? @relation(fields: [scenarioId], references: [id], onDelete: SetNull)
 
-  forkedFromConversation Conversation? @relation("ConversationForkedFromConversation", fields: [forkedFromConversationId], references: [id], onDelete: SetNull)
+  forkedFromConversation Conversation?  @relation("ConversationForkedFromConversation", fields: [forkedFromConversationId], references: [id], onDelete: SetNull)
   forks                  Conversation[] @relation("ConversationForkedFromConversation")
 
   forkedFromMessage Message? @relation("ConversationForkedFromMessage", fields: [forkedFromMessageId], references: [id], onDelete: SetNull)
@@ -127,6 +211,7 @@ model Scenario {
   updatedAt    DateTime @updatedAt
 
   conversations Conversation[]
+  agents        Agent[]
 
   @@index([enabled, sortOrder])
 }
@@ -140,8 +225,8 @@ model ConversationParticipant {
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
-  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  agent          Agent        @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  agent        Agent        @relation(fields: [agentId], references: [id], onDelete: Cascade)
 
   @@unique([conversationId, agentId])
   @@index([conversationId, active, sortOrder])
@@ -158,10 +243,10 @@ model Message {
   roundIndex     Int?
   createdAt      DateTime    @default(now())
 
-  conversation   Conversation @relation("ConversationMessages", fields: [conversationId], references: [id], onDelete: Cascade)
-  endpoint       Endpoint?    @relation(fields: [endpointId], references: [id], onDelete: SetNull)
-  agent          Agent?       @relation(fields: [agentId], references: [id], onDelete: SetNull)
-  summariesUpTo  ConversationSummary[] @relation("ConversationSummaryUpToMessage")
+  conversation  Conversation          @relation("ConversationMessages", fields: [conversationId], references: [id], onDelete: Cascade)
+  endpoint      Endpoint?             @relation(fields: [endpointId], references: [id], onDelete: SetNull)
+  agent         Agent?                @relation(fields: [agentId], references: [id], onDelete: SetNull)
+  summariesUpTo ConversationSummary[] @relation("ConversationSummaryUpToMessage")
 
   forkedConversations Conversation[] @relation("ConversationForkedFromMessage")
 
@@ -172,19 +257,19 @@ model Message {
 }
 
 model ConversationSummary {
-  id             String                    @id @default(cuid())
+  id             String                     @id @default(cuid())
   conversationId String
   upToMessageId  String
   trigger        ConversationSummaryTrigger
   content        String
-  createdAt      DateTime                  @default(now())
+  createdAt      DateTime                   @default(now())
 
   // Debug / provenance fields (helpful if System Endpoint changes later)
   systemEndpointId String?
   systemModel      String?
 
-  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  upToMessage    Message      @relation("ConversationSummaryUpToMessage", fields: [upToMessageId], references: [id], onDelete: Cascade)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  upToMessage  Message      @relation("ConversationSummaryUpToMessage", fields: [upToMessageId], references: [id], onDelete: Cascade)
 
   @@unique([conversationId, upToMessageId])
   @@index([conversationId, createdAt])
@@ -200,9 +285,7 @@ model Run {
   finishedAt     DateTime?
   error          String?
 
-  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
 
   @@index([conversationId, startedAt])
 }
-
-

@@ -1,7 +1,9 @@
 import type { Message as DbMessage } from "@prisma/client";
 import { SpanStatusCode, trace } from "@opentelemetry/api";
 
+import { buildCharacterPrompt } from "@/lib/characters/characterPrompt";
 import { prisma } from "@/lib/db";
+import { loadCharacters } from "@/lib/repos/characters";
 import { activeRuns } from "@/lib/orchestrator/activeRuns";
 import { buildProviderMessagesForAgentTurn } from "@/lib/orchestrator/prompting";
 import {
@@ -161,7 +163,7 @@ export async function POST(
         const enabledAgents = await prisma.agent.findMany({
           where: { enabled: true, endpoint: { enabled: true } },
           orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
-          include: { endpoint: true },
+          include: { endpoint: true }, omit: { sourceCard: true },
         });
 
         if (enabledAgents.length === 0) {
@@ -182,7 +184,7 @@ export async function POST(
             ? await (async () => {
                 const rows = await prisma.agent.findMany({
                   where: { id: { in: activeAgentIds }, enabled: true, endpoint: { enabled: true } },
-                  include: { endpoint: true },
+                  include: { endpoint: true }, omit: { sourceCard: true },
                 });
                 const byId = new Map(rows.map((a) => [a.id, a]));
                 return activeAgentIds
@@ -195,6 +197,9 @@ export async function POST(
           send("error", { message: "No active participants configured" });
           return;
         }
+
+        const characterById = await loadCharacters(agentsInOrder.map((a) => String(a.id)));
+        const groupNames = agentsInOrder.map((a) => String(a.name || "").trim() || "AI");
 
         const lastAgentIdInOrder =
           (agentsInOrder as Array<{ id: string }>)[agentsInOrder.length - 1]?.id ?? "";
@@ -479,7 +484,6 @@ export async function POST(
             }
 
             const agentName = String(agent.name || "").trim() || "AI";
-            const agentPrompt = String(agent.systemPrompt || "").trim();
             const memorySummaryBlock = latestSummary?.content?.trim()
               ? `Conversation summary so far:\n${latestSummary.content.trim()}`
               : "";
@@ -490,15 +494,29 @@ export async function POST(
               const idx = historyMessages.findIndex((m) => m.id === latestSummary!.upToMessageId);
               if (idx >= 0) slicedHistory = historyMessages.slice(idx + 1);
             }
+            const character = characterById.get(agent.id);
+            if (!character) {
+              send("agent_error", { agentId: agent.id, message: "Agent no longer exists" });
+              continue;
+            }
+            const characterPrompt = buildCharacterPrompt({
+              character,
+              conversationId,
+              conversationScenarioText: scenarioText,
+              historyMessages: slicedHistory,
+              replyCount: historyMessages.filter((m) => m.role === "ASSISTANT").length,
+              userName,
+              aboutMeText,
+              groupNames,
+            });
             const built = buildProviderMessagesForAgentTurn({
               historyMessages: slicedHistory,
               agentNameById,
               userName,
               agentName,
-              scenarioText,
+              ...characterPrompt,
               aboutMeBlock,
               memorySummaryBlock,
-              agentPrompt,
               responseGuidelinesBlock,
               stopToolEnabled,
               stopToolInstructions: STOP_AUTOPILOT_TOOL_INSTRUCTIONS,

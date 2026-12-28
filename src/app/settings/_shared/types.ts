@@ -30,6 +30,17 @@ export type AgentPublic = {
   maxResponseTokens: number | null;
   enabled: boolean;
   sortOrder: number;
+  nickname: string | null;
+  exampleDialogue: string;
+  postHistoryInstructions: string;
+  greetings: string[];
+  groupGreetings: string[];
+  creatorNotes: string;
+  tags: string[];
+  defaultScenarioId: string | null;
+  sourceFormat: string | null;
+  avatarVersion: number | null;
+  lorebookIds: string[];
   endpoint: {
     id: string;
     name: string;
@@ -44,6 +55,35 @@ export type ScenarioPublic = {
   scenarioText: string;
   enabled: boolean;
   sortOrder: number;
+};
+
+export type LorebookEntryPublic = {
+  id: string;
+  name: string;
+  keys: string[];
+  secondaryKeys: string[];
+  content: string;
+  enabled: boolean;
+  constant: boolean;
+  selective: boolean;
+  useRegex: boolean;
+  caseSensitive: boolean;
+  insertionOrder: number;
+  priority: number | null;
+  position: string;
+};
+
+export type LorebookPublic = {
+  id: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  isGlobal: boolean;
+  scanDepth: number | null;
+  tokenBudget: number | null;
+  recursiveScanning: boolean;
+  entries: LorebookEntryPublic[];
+  agents: { id: string; name: string }[];
 };
 
 export type ModelInfo = { id: string; label?: string };

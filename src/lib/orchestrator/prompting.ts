@@ -1,3 +1,4 @@
+import type { LoreAtDepth } from "@/lib/characters/lorebook";
 import { withSystemPrompt } from "@/lib/providers";
 import type { ChatMessage } from "@/lib/providers/types";
 
@@ -49,6 +50,23 @@ export function buildTurnCue(agentName: string): string {
   ].join(" ");
 }
 
+function insertLoreAtDepth(messages: ChatMessage[], lore: LoreAtDepth[]): ChatMessage[] {
+  if (!lore.length) return messages;
+  const out = messages.slice();
+  // Deepest first, so earlier insertions do not shift later positions.
+  for (const item of lore.slice().sort((a, b) => b.depth - a.depth)) {
+    const index = Math.max(0, messages.length - item.depth);
+    const shift = out.length - messages.length;
+    out.splice(index + shift, 0, {
+      // Context trimming keeps only the leading system message, so a system note in the
+      // middle of the chat would be dropped.
+      role: item.role === "assistant" ? "assistant" : "user",
+      content: item.role === "system" ? `[Background: ${item.content}]` : item.content,
+    });
+  }
+  return out;
+}
+
 export function composeCombinedSystemPrompt(params: {
   scenarioText: string;
   aboutMeBlock: string;
@@ -92,6 +110,10 @@ export function buildProviderMessagesForAgentTurn(params: {
   responseGuidelinesBlock: string;
   stopToolEnabled: boolean;
   stopToolInstructions: string;
+  /** Agent instructions that belong after the chat history. */
+  postHistoryInstructions?: string;
+  /** Lorebook text to place among the most recent messages. */
+  loreAtDepth?: LoreAtDepth[];
 }): { combinedSystemPrompt: string; messages: ChatMessage[] } {
   const {
     historyMessages,
@@ -123,10 +145,15 @@ export function buildProviderMessagesForAgentTurn(params: {
     stopToolInstructions,
   });
 
-  const withSystem = withSystemPrompt(multiAgent, combinedSystemPrompt);
+  const withSystem = withSystemPrompt(
+    insertLoreAtDepth(multiAgent, params.loreAtDepth ?? []),
+    combinedSystemPrompt,
+  );
+  const postHistory = params.postHistoryInstructions?.trim();
   const withTurnCue: ChatMessage[] = [
     ...withSystem,
-    { role: "user", content: buildTurnCue(agentName) },
+    // The cue comes first because an oversized last message is cut from the end.
+    { role: "user", content: [buildTurnCue(agentName), postHistory].filter(Boolean).join("\n\n") },
   ];
 
   return { combinedSystemPrompt, messages: withTurnCue };

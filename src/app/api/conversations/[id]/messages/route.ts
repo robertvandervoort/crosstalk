@@ -1,6 +1,8 @@
 import { SpanStatusCode, trace } from "@opentelemetry/api";
 
+import { buildCharacterPrompt } from "@/lib/characters/characterPrompt";
 import { prisma } from "@/lib/db";
+import { loadCharacters, loadGroupNames } from "@/lib/repos/characters";
 import { activeRuns } from "@/lib/orchestrator/activeRuns";
 import {
   buildProviderMessagesForAgentTurn,
@@ -45,7 +47,7 @@ export async function GET(
   const messages = await prisma.message.findMany({
     where: { conversationId },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-    include: { agent: { select: { name: true } } },
+    include: { agent: { select: { name: true, avatar: { select: { updatedAt: true } } } } },
   });
 
   return Response.json({ messages });
@@ -187,7 +189,20 @@ export async function POST(
 
         const historyMessages = sliced.historyMessages;
         const agentName = String(agent.name || "").trim() || "AI";
-        const agentPrompt = String(agent.systemPrompt || "").trim();
+        const character = (await loadCharacters([agent.id])).get(agent.id);
+        if (!character) {
+          send("error", { message: "Agent not found" });
+          return;
+        }
+        const characterPrompt = buildCharacterPrompt({
+          character,
+          conversationId,
+          conversationScenarioText: scenarioText,
+          historyMessages,
+          userName,
+          aboutMeText,
+          groupNames: await loadGroupNames(conversationId),
+        });
         const latestSummary = await getLatestConversationSummaryAtOrBeforeMessage(
           conversationId,
           messageId,
@@ -201,10 +216,9 @@ export async function POST(
           agentNameById,
           userName,
           agentName,
-          scenarioText,
+          ...characterPrompt,
           aboutMeBlock,
           memorySummaryBlock,
-          agentPrompt,
           responseGuidelinesBlock,
           stopToolEnabled: false,
           stopToolInstructions: "",

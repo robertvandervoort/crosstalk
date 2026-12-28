@@ -21,6 +21,7 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 
+import { AgentAvatar, agentAvatarUrl } from "@/components/agent-avatar";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 
@@ -30,6 +31,7 @@ export type Participant = {
     id: string;
     name: string;
     characterDescription: string;
+    avatarVersion?: number | null;
     selectedModel: string | null;
     contextWindowTokens: number | null;
     temperature: number | null;
@@ -458,6 +460,7 @@ function ParticipantRow(props: {
             </button>
           ) : null}
 
+          <AgentAvatar name={title} src={agentAvatarUrl(agent.id, agent.avatarVersion)} />
           <div className="truncate text-sm font-semibold text-ink/90">
             {title}
           </div>

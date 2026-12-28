@@ -1,6 +1,8 @@
 import { SpanStatusCode, trace } from "@opentelemetry/api";
 
+import { buildCharacterPrompt } from "@/lib/characters/characterPrompt";
 import { prisma } from "@/lib/db";
+import { loadCharacters, loadGroupNames } from "@/lib/repos/characters";
 import { activeRuns } from "@/lib/orchestrator/activeRuns";
 import {
   buildProviderMessagesForAgentTurn,
@@ -156,16 +158,28 @@ export async function POST(
 
         const historyMessages = sliced.historyMessages;
         const agentName = String(agent.name || "").trim() || "AI";
-        const agentPrompt = String(agent.systemPrompt || "").trim();
+        const character = (await loadCharacters([agent.id])).get(agent.id);
+        if (!character) {
+          send("error", { message: "Agent not found" });
+          return;
+        }
+        const characterPrompt = buildCharacterPrompt({
+          character,
+          conversationId,
+          conversationScenarioText: scenarioText,
+          historyMessages,
+          userName,
+          aboutMeText,
+          groupNames: await loadGroupNames(conversationId),
+        });
 
         const built = buildProviderMessagesForAgentTurn({
           historyMessages,
           agentNameById,
           userName,
           agentName,
-          scenarioText,
+          ...characterPrompt,
           aboutMeBlock,
-          agentPrompt,
           responseGuidelinesBlock,
           stopToolEnabled: false,
           stopToolInstructions: "",

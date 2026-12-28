@@ -2,6 +2,7 @@
 
 import * as React from "react";
 
+import { AgentAvatar, agentAvatarUrl } from "@/components/agent-avatar";
 import { Button } from "@/components/ui/button";
 
 import { api } from "../_shared/api";
@@ -12,7 +13,15 @@ import {
   providerLabel,
   temperaturePersona,
 } from "../_shared/format";
-import type { AgentPublic, EndpointPublic, ModelInfo } from "../_shared/types";
+import type {
+  AgentPublic,
+  EndpointPublic,
+  LorebookPublic,
+  ModelInfo,
+  ScenarioPublic,
+} from "../_shared/types";
+import { CharacterFields } from "./character-fields";
+import { ImportPanel } from "./import-panel";
 
 export function AgentsClient() {
   const [loading, setLoading] = React.useState(true);
@@ -28,6 +37,10 @@ export function AgentsClient() {
     Record<string, ModelInfo[] | undefined>
   >({});
 
+  const [scenarios, setScenarios] = React.useState<ScenarioPublic[]>([]);
+  const [lorebooks, setLorebooks] = React.useState<LorebookPublic[]>([]);
+
+  const [showImport, setShowImport] = React.useState(false);
   const [showCreateAgent, setShowCreateAgent] = React.useState(false);
   const [agentDraft, setAgentDraft] = React.useState<{
     name: string;
@@ -69,11 +82,15 @@ export function AgentsClient() {
     setLoading(true);
     setError(null);
     try {
-      const [eps, ags, settings] = await Promise.all([
+      const [eps, ags, settings, scs, books] = await Promise.all([
         api<{ endpoints: EndpointPublic[] }>("/api/endpoints"),
         api<{ agents: AgentPublic[] }>("/api/agents"),
         api<{ systemEndpoint?: { endpointId: string | null } }>("/api/settings"),
+        api<{ scenarios: ScenarioPublic[] }>("/api/scenarios"),
+        api<{ lorebooks: LorebookPublic[] }>("/api/lorebooks"),
       ]);
+      setScenarios(scs.scenarios);
+      setLorebooks(books.lorebooks);
       const sysId = settings.systemEndpoint?.endpointId ?? null;
       setSystemEndpointId(sysId);
       setEndpoints(sysId ? eps.endpoints.filter((e) => e.id !== sysId) : eps.endpoints);
@@ -106,12 +123,27 @@ export function AgentsClient() {
     }
   }
 
+  const lastSave = React.useRef<Promise<unknown>>(Promise.resolve());
+
   async function patchAgent(id: string, patch: Record<string, unknown>) {
-    await api<{ agent: AgentPublic }>(`/api/agents/${id}`, {
+    const save = api<{ agent: AgentPublic }>(`/api/agents/${id}`, {
       method: "PATCH",
       body: JSON.stringify(patch),
     });
+    lastSave.current = save;
+    await save;
     await refresh();
+  }
+
+  async function exportAgent(id: string, format: "png" | "json") {
+    setError(null);
+    try {
+      // Clicking Export also saves the field being edited; the file should include that edit.
+      await lastSave.current;
+      window.location.assign(`/api/agents/${id}/export?format=${format}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to save the last change");
+    }
   }
 
   async function deleteAgent(id: string) {
@@ -154,9 +186,22 @@ export function AgentsClient() {
             size="sm"
             type="button"
             disabled={!endpoints.length}
+            onClick={() => {
+              setShowCreateAgent(false);
+              setShowImport((v) => !v);
+            }}
+          >
+            Import character
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            type="button"
+            disabled={!endpoints.length}
             className={showCreateAgent ? undefined : "addNewButton"}
             onClick={() => {
               if (showCreateAgent) resetAgentDraft();
+              setShowImport(false);
               setShowCreateAgent((v) => !v);
             }}
           >
@@ -170,6 +215,19 @@ export function AgentsClient() {
               ? "No agent endpoints yet. Add one in Settings → Endpoints (below the System Endpoint), then create agents that reuse it."
               : "Add an endpoint first, then create agents that reuse it."}
           </p>
+        ) : null}
+
+        {showImport ? (
+          <ImportPanel
+            endpoints={endpointsSorted}
+            modelsByEndpointId={modelsByEndpointId}
+            onLoadModels={(endpointId) => void loadModels(endpointId)}
+            onImported={() => {
+              setShowImport(false);
+              void refresh();
+            }}
+            onCancel={() => setShowImport(false)}
+          />
         ) : null}
 
         {showCreateAgent ? (
@@ -424,7 +482,11 @@ export function AgentsClient() {
                   endpoints={endpointsSorted}
                   modelsByEndpointId={modelsByEndpointId}
                   onLoadModels={(endpointId) => void loadModels(endpointId)}
+                  scenarios={scenarios}
+                  lorebooks={lorebooks}
+                  onRefresh={() => void refresh()}
                   onPatch={(patch) => void patchAgent(a.id, patch)}
+                  onExport={(format) => void exportAgent(a.id, format)}
                   onDelete={() => void deleteAgent(a.id)}
                 />
               ))}
@@ -443,7 +505,11 @@ function AgentCard(props: {
   endpoints: EndpointPublic[];
   modelsByEndpointId: Record<string, ModelInfo[] | undefined>;
   onLoadModels: (endpointId: string) => void;
+  scenarios: ScenarioPublic[];
+  lorebooks: LorebookPublic[];
+  onRefresh: () => void;
   onPatch: (patch: Record<string, unknown>) => void;
+  onExport: (format: "png" | "json") => void;
   onDelete: () => void;
 }) {
   const a = props.agent;
@@ -462,7 +528,8 @@ function AgentCard(props: {
   return (
     <div className="min-w-0 rounded-xl border border-ink/10 bg-ink/5 p-5">
       <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
+        <AgentAvatar name={a.name} src={agentAvatarUrl(a.id, a.avatarVersion)} />
+        <div className="min-w-0 flex-1">
           <h4 className="truncate text-base font-semibold">
             {a.name}
             {!props.expanded && desc ? (
@@ -503,6 +570,22 @@ function AgentCard(props: {
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <Button variant="secondary" size="sm" onClick={() => props.onLoadModels(a.endpointId)}>
               Load models
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              title="Character card image, for Crosstalk, SillyTavern and similar apps"
+              onClick={() => props.onExport("png")}
+            >
+              Export PNG card
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              title="Character card as text, without the portrait"
+              onClick={() => props.onExport("json")}
+            >
+              Export JSON
             </Button>
             <Button variant="danger" size="sm" onClick={props.onDelete}>
               Delete
@@ -676,6 +759,14 @@ function AgentCard(props: {
               />
             </label>
           </div>
+
+          <CharacterFields
+            agent={a}
+            scenarios={props.scenarios}
+            lorebooks={props.lorebooks}
+            onPatch={props.onPatch}
+            onAvatarChanged={props.onRefresh}
+          />
         </>
       ) : null}
     </div>

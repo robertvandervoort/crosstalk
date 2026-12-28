@@ -9,6 +9,7 @@ import rehypeRaw from "rehype-raw";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import "katex/dist/katex.min.css";
 
+import { AgentAvatar, agentAvatarUrl } from "@/components/agent-avatar";
 import { Button } from "@/components/ui/button";
 import { ConversationTitleEditor } from "@/components/conversation-title-editor";
 import { StickToBottom, type StickToBottomHandle } from "@/components/stick-to-bottom";
@@ -18,6 +19,7 @@ import {
   type AvailableParticipantsPageInfo,
   type ParticipantLists,
 } from "./participants-panel";
+import { GreetingPicker } from "./greeting-picker";
 
 type DbMessage = {
   id: string;
@@ -26,7 +28,7 @@ type DbMessage = {
   role: "USER" | "ASSISTANT" | "SYSTEM";
   content: string;
   createdAt: string;
-  agent?: { name: string } | null;
+  agent?: { name: string; avatar?: { updatedAt: string } | null } | null;
 };
 
 type ScenarioPublic = {
@@ -66,6 +68,7 @@ type RenderMessage = {
   role: "user" | "assistant" | "system";
   agentId: string | null;
   agentName?: string | null;
+  avatarUrl?: string | null;
   messageId?: string;
   createdAt?: string;
   content: string;
@@ -267,6 +270,10 @@ function toRenderMessages(db: DbMessage[]): RenderMessage[] {
     role: m.role === "USER" ? "user" : m.role === "ASSISTANT" ? "assistant" : "system",
     agentId: m.agentId,
     agentName: m.agent?.name ? String(m.agent.name || "").trim() : null,
+    avatarUrl:
+      m.agentId && m.agent?.avatar
+        ? agentAvatarUrl(m.agentId, new Date(m.agent.avatar.updatedAt).getTime())
+        : null,
     content: m.content,
   }));
 }
@@ -275,6 +282,7 @@ const MessageBubble = React.memo(function MessageBubble(props: {
   message: RenderMessage;
   userName: string;
   agentNameById: Record<string, string>;
+  avatarUrlById: Record<string, string | null>;
   actionsDisabled: boolean;
   onForkMessage: (messageId: string) => void;
   onRegenerateMessage: (messageId: string) => void;
@@ -299,7 +307,17 @@ const MessageBubble = React.memo(function MessageBubble(props: {
       }
     >
       <div className="mb-1 flex items-center justify-between gap-3 text-xs">
-        <span className={m.role === "user" ? "text-on-ink/75" : "text-ink/60"}>
+        <span
+          className={
+            m.role === "user" ? "text-on-ink/75" : "flex min-w-0 items-center gap-2 text-ink/60"
+          }
+        >
+          {m.role === "assistant" ? (
+            <AgentAvatar
+              name={speakerLabel}
+              src={m.avatarUrl ?? (m.agentId ? (props.avatarUrlById[m.agentId] ?? null) : null)}
+            />
+          ) : null}
           {speakerLabel}
         </span>
         <span className="flex items-center gap-2">
@@ -350,6 +368,7 @@ const ChatTranscript = React.memo(function ChatTranscript(props: {
   messages: RenderMessage[];
   userName: string;
   agentNameById: Record<string, string>;
+  avatarUrlById: Record<string, string | null>;
   actionsDisabled: boolean;
   onForkMessage: (messageId: string) => void;
   onRegenerateMessage: (messageId: string) => void;
@@ -388,6 +407,7 @@ const ChatTranscript = React.memo(function ChatTranscript(props: {
               message={m}
               userName={props.userName}
               agentNameById={props.agentNameById}
+              avatarUrlById={props.avatarUrlById}
               actionsDisabled={props.actionsDisabled}
               onForkMessage={props.onForkMessage}
               onRegenerateMessage={props.onRegenerateMessage}
@@ -530,6 +550,13 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
     const map: Record<string, string> = {};
     for (const p of participants.active) map[p.agentId] = p.agent.name;
     for (const p of participants.available) map[p.agentId] = p.agent.name;
+    return map;
+  }, [participants.active, participants.available]);
+
+  const avatarUrlById = React.useMemo(() => {
+    const map: Record<string, string | null> = {};
+    for (const p of [...participants.active, ...participants.available])
+      map[p.agentId] = agentAvatarUrl(p.agentId, p.agent.avatarVersion);
     return map;
   }, [participants.active, participants.available]);
 
@@ -1797,12 +1824,26 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
             messages={messages}
             userName={userName}
             agentNameById={agentNameById}
+            avatarUrlById={avatarUrlById}
             actionsDisabled={running}
             onForkMessage={forkFromMessage}
             onRegenerateMessage={regenerateMessage}
             summaries={summaries}
             summaryDisplayMode={summaryDisplayMode}
           />
+          {!loading && messages.length === 0 ? (
+            <GreetingPicker
+              conversationId={conversationId}
+              reloadKey={[
+                participantsSaving,
+                scenarioSaving,
+                scenarioId,
+                ...participants.active.map((p) => p.agentId),
+              ].join("|")}
+              disabled={running}
+              onAdded={() => void refresh()}
+            />
+          ) : null}
         </StickToBottom>
 
         <div className="border-t border-ink/10 p-4">

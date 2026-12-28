@@ -8,6 +8,7 @@ export type ConversationParticipantView = {
     id: string;
     name: string;
     characterDescription: string;
+    avatarVersion: number | null;
     selectedModel: string | null;
     contextWindowTokens: number | null;
     temperature: number | null;
@@ -34,6 +35,12 @@ export type ConversationParticipantsResult = {
   available: ConversationParticipantView[];
   availablePage: AvailableParticipantsPage;
 };
+
+// Leaves out image bytes and the original card, which can be large.
+const AGENT_QUERY = {
+  omit: { sourceCard: true },
+  include: { endpoint: true, avatar: { select: { updatedAt: true } } },
+} as const;
 
 function normalizeAgentName(agent: any): string {
   const name = String(agent?.name || "").trim();
@@ -70,6 +77,7 @@ function toViewFromAgent(params: {
       id: String(a.id),
       name: normalizeAgentName(a),
       characterDescription: String(a.characterDescription || ""),
+      avatarVersion: a.avatar?.updatedAt ? new Date(a.avatar.updatedAt).getTime() : null,
       selectedModel: a.selectedModel ?? null,
       contextWindowTokens:
         typeof a.contextWindowTokens === "number" && Number.isFinite(a.contextWindowTokens)
@@ -107,7 +115,7 @@ export async function getConversationParticipants(
       active: true,
       agent: { enabled: true, endpoint: { enabled: true } },
     },
-    include: { agent: { include: { endpoint: true } } },
+    include: { agent: AGENT_QUERY },
     orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
   });
 
@@ -146,7 +154,7 @@ export async function getConversationParticipants(
 
   const availableAgents = await prisma.agent.findMany({
     where: whereAvailable as any,
-    include: { endpoint: true },
+    ...AGENT_QUERY,
     orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }],
     skip: offset,
     take: limit,
