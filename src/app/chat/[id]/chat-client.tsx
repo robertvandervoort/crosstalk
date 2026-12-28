@@ -11,6 +11,7 @@ import "katex/dist/katex.min.css";
 
 import { Button } from "@/components/ui/button";
 import { ConversationTitleEditor } from "@/components/conversation-title-editor";
+import { StickToBottom, type StickToBottomHandle } from "@/components/stick-to-bottom";
 import { normalizeMathDelimiters } from "@/lib/markdown/math";
 import {
   ParticipantsPanel,
@@ -350,7 +351,6 @@ const ChatTranscript = React.memo(function ChatTranscript(props: {
   userName: string;
   agentNameById: Record<string, string>;
   actionsDisabled: boolean;
-  bottomRef: React.RefObject<HTMLDivElement | null>;
   onForkMessage: (messageId: string) => void;
   onRegenerateMessage: (messageId: string) => void;
   summaries?: ConversationSummaryPublic[];
@@ -404,7 +404,6 @@ const ChatTranscript = React.memo(function ChatTranscript(props: {
           </React.Fragment>
         );
       })}
-      <div ref={props.bottomRef} />
     </div>
   );
 });
@@ -510,7 +509,8 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
   const regenMessageIdRef = React.useRef<string | null>(null);
   const regenOriginalByMessageIdRef = React.useRef<Record<string, string>>({});
   const inputRef = React.useRef("");
-  const bottomRef = React.useRef<HTMLDivElement | null>(null);
+  const transcriptRef = React.useRef<StickToBottomHandle | null>(null);
+  const transcriptRevealedRef = React.useRef(false);
 
   const [summaryOpen, setSummaryOpen] = React.useState(false);
   const [summaries, setSummaries] = React.useState<ConversationSummaryPublic[]>([]);
@@ -770,9 +770,13 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
     }
   }
 
+  // Opening a chat scrolls the page to the transcript once; after that only the
+  // transcript itself follows new text (see StickToBottom).
   React.useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages, running]);
+    if (loading || messages.length === 0 || transcriptRevealedRef.current) return;
+    transcriptRevealedRef.current = true;
+    transcriptRef.current?.revealPane();
+  }, [loading, messages]);
 
   const isUsersTurn = !running;
   const actionLabel = input.trim() ? "Send" : "Skip";
@@ -1787,20 +1791,19 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
       ) : null}
 
       <div className="rounded-xl border border-ink/10 bg-ink/5">
-        <div className="max-h-[60vh] overflow-y-auto p-4">
+        <StickToBottom ref={transcriptRef} className="max-h-[60vh] p-4">
           <ChatTranscript
             loading={loading}
             messages={messages}
             userName={userName}
             agentNameById={agentNameById}
             actionsDisabled={running}
-            bottomRef={bottomRef}
             onForkMessage={forkFromMessage}
             onRegenerateMessage={regenerateMessage}
             summaries={summaries}
             summaryDisplayMode={summaryDisplayMode}
           />
-        </div>
+        </StickToBottom>
 
         <div className="border-t border-ink/10 p-4">
           <div className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
@@ -1825,6 +1828,7 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
                 const text = input;
                 inputRef.current = "";
                 setInput("");
+                transcriptRef.current?.scrollToEnd();
                 void startTurn(text, autopilot);
               }}
               disabled={!isUsersTurn}

@@ -1,6 +1,6 @@
 # Crosstalk — Current state
 
-Last updated: 2026-12-27 14:08:31 CST
+Last updated: 2026-12-27 17:17:05 CST
 
 ## High-level
 
@@ -255,6 +255,8 @@ Reference: `src/app/**`
   - KaTeX runs after HTML sanitizing. Keep the `katex` version in `package.json` in step with the one `rehype-katex` uses, since the stylesheet comes from it.
   - Text is shown raw while a reply is streaming and typeset when it finishes.
   - Coverage: `src/lib/markdown/math.test.ts`, `tests/e2e/math.spec.ts`.
+- **Chat scrolling** (added 2026-12-27 17:17 CST): the transcript follows streaming text until the reader scrolls up, then stays where they left it. Following resumes when they scroll back to the end, click the down-arrow button (bottom right, shown only when not following), or press Send/Skip. Streaming no longer scrolls the page itself.
+  - `src/components/stick-to-bottom.tsx`; coverage in `tests/e2e/chat-scroll.spec.ts`.
 - System Endpoint setup requires a valid Base URL before **Connect** becomes enabled; Connect is positioned between the Base URL/API key inputs and the model selector to keep the flow obvious.
 - Agent endpoint creation likewise keeps **Connect** disabled until Base URL validation passes (where applicable), and presents Connect as a centered call-to-action between the connection inputs and the status box.
 
