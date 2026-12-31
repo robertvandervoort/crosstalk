@@ -28,6 +28,7 @@ export type AgentPublic = {
   contextWindowTokens: number | null;
   temperature: number | null;
   maxResponseTokens: number | null;
+  voice: string | null;
   enabled: boolean;
   sortOrder: number;
   nickname: string | null;

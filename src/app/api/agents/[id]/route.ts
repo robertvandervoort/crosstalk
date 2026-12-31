@@ -4,6 +4,7 @@ import {
   readCharacterFields,
   updateAgent,
 } from "@/lib/repos/agents";
+import { readVoice } from "@/lib/voice/voices";
 
 export const runtime = "nodejs";
 
@@ -40,6 +41,7 @@ export async function PATCH(
   if (body.maxResponseTokens !== undefined)
     patch.maxResponseTokens =
       body.maxResponseTokens === null ? null : Number(body.maxResponseTokens);
+  if (body.voice !== undefined) patch.voice = readVoice(body.voice);
   if (body.enabled !== undefined) patch.enabled = Boolean(body.enabled);
   if (body.sortOrder !== undefined) patch.sortOrder = Number(body.sortOrder);
 

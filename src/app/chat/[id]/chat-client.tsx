@@ -14,6 +14,8 @@ import { Button } from "@/components/ui/button";
 import { ConversationTitleEditor } from "@/components/conversation-title-editor";
 import { StickToBottom, type StickToBottomHandle } from "@/components/stick-to-bottom";
 import { normalizeMathDelimiters } from "@/lib/markdown/math";
+import { SpeechPlayer } from "@/lib/voice/player";
+import { startRecording, type Recording } from "@/lib/voice/recorder";
 import {
   ParticipantsPanel,
   type AvailableParticipantsPageInfo,
@@ -529,6 +531,11 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
   const regenMessageIdRef = React.useRef<string | null>(null);
   const regenOriginalByMessageIdRef = React.useRef<Record<string, string>>({});
   const inputRef = React.useRef("");
+  const playerRef = React.useRef<SpeechPlayer | null>(null);
+  const recordingRef = React.useRef<Recording | null>(null);
+  const [mic, setMic] = React.useState<"off" | "starting" | "recording" | "transcribing">("off");
+  const [voicesOn, setVoicesOn] = React.useState(true);
+  const voicesOnRef = React.useRef(true);
   const transcriptRef = React.useRef<StickToBottomHandle | null>(null);
   const transcriptRevealedRef = React.useRef(false);
 
@@ -805,6 +812,24 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
     transcriptRef.current?.revealPane();
   }, [loading, messages]);
 
+  React.useEffect(() => {
+    const on = window.localStorage.getItem("crosstalk.voices") !== "off";
+    voicesOnRef.current = on;
+    setVoicesOn(on);
+    return () => {
+      playerRef.current?.stop();
+      recordingRef.current?.cancel();
+    };
+  }, []);
+
+  function changeVoicesOn(next: boolean) {
+    voicesOnRef.current = next;
+    setVoicesOn(next);
+    window.localStorage.setItem("crosstalk.voices", next ? "on" : "off");
+    if (!next) playerRef.current?.stop();
+  }
+
+  const hasVoices = participants.active.some((p) => p.agent.voice);
   const isUsersTurn = !running;
   const actionLabel = input.trim() ? "Send" : "Skip";
   const hasUserMessage = React.useMemo(
@@ -817,6 +842,7 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
     if (!isUsersTurn) return;
     if (runningRef.current) return;
     if (inputRef.current.trim()) return; // if user started typing, don't auto-skip
+    if (mic !== "off") return; // the user is talking
 
     // Give UI a moment to render the “your turn” state before auto-skipping.
     const t = window.setTimeout(() => {
@@ -827,7 +853,44 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
     }, 200);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autopilot, isUsersTurn, input]);
+  }, [autopilot, isUsersTurn, input, mic]);
+
+  async function startTalking() {
+    setError(null);
+    playerRef.current?.stop();
+    setMic("starting");
+    try {
+      recordingRef.current = await startRecording();
+      setMic("recording");
+    } catch (e) {
+      setMic("off");
+      setError(e instanceof Error ? e.message : "The microphone could not be started");
+    }
+  }
+
+  async function finishTalking() {
+    const recording = recordingRef.current;
+    recordingRef.current = null;
+    if (!recording) return;
+    setMic("transcribing");
+    try {
+      const wav = await recording.finish();
+      const res = await fetch(`/api/conversations/${conversationId}/transcribe`, {
+        method: "POST",
+        headers: { "Content-Type": "audio/wav" },
+        body: wav,
+      });
+      if (!res.ok) throw new Error((await res.text()) || `Transcription failed (${res.status})`);
+      const { text } = (await res.json()) as { text: string };
+      if (!text) throw new Error("No words were heard. Try again.");
+      transcriptRef.current?.scrollToEnd();
+      void startTurn(text, autopilotRef.current);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Transcription failed");
+    } finally {
+      setMic("off");
+    }
+  }
 
   async function startTurn(userText?: string, autopilotMode?: boolean) {
     if (runningRef.current) return;
@@ -860,6 +923,11 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
       const body: Record<string, unknown> = {};
       if (text) body.userText = text;
       if (wantsAutopilot) body.autopilot = true;
+      if (hasVoices && voicesOnRef.current) {
+        body.speak = true;
+        playerRef.current ??= new SpeechPlayer();
+        playerRef.current.unlock();
+      }
 
       const res = await fetch(`/api/conversations/${conversationId}/turn`, {
         method: "POST",
@@ -962,6 +1030,10 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
             pushAgentMessageIfNeeded(String(data.agentId));
           } else if (event === "agent_delta") {
             appendDelta(String(data.agentId), String(data.delta ?? ""));
+          } else if (event === "agent_audio") {
+            if (voicesOnRef.current && !ac.signal.aborted) {
+              playerRef.current?.enqueue(String(data.pcm), Number(data.sampleRate));
+            }
           } else if (event === "agent_finished") {
             finishAgent(String(data.agentId));
           } else if (event === "conversation_titled") {
@@ -1061,6 +1133,7 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
 
   async function stop() {
     setError(null);
+    playerRef.current?.stop();
     // In autopilot mode, "Stop" should return control to the user (pause the AI-only loop).
     autopilotRef.current = false;
     setAutopilot(false);
@@ -1757,6 +1830,17 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
             />
             Autopilot
           </label>
+          {hasVoices ? (
+            <label className="flex items-center gap-2 rounded-md border border-ink/10 bg-ink/5 px-3 py-2 text-sm">
+              <input
+                type="checkbox"
+                className="h-4 w-4 accent-ink"
+                checked={voicesOn}
+                onChange={(e) => changeVoicesOn(e.target.checked)}
+              />
+              Voices
+            </label>
+          ) : null}
           <Button
             variant="secondary"
             size="sm"
@@ -1863,19 +1947,34 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
                 disabled={!isUsersTurn}
               />
             </label>
-            <Button
-              variant="default"
-              onClick={() => {
-                const text = input;
-                inputRef.current = "";
-                setInput("");
-                transcriptRef.current?.scrollToEnd();
-                void startTurn(text, autopilot);
-              }}
-              disabled={!isUsersTurn}
-            >
-              {actionLabel}
-            </Button>
+            <div className="flex gap-2">
+              {hasVoices ? (
+                <Button
+                  variant={mic === "recording" ? "danger" : "secondary"}
+                  onClick={() => void (mic === "recording" ? finishTalking() : startTalking())}
+                  disabled={!isUsersTurn || mic === "starting" || mic === "transcribing"}
+                >
+                  {mic === "recording"
+                    ? "Send speech"
+                    : mic === "transcribing"
+                      ? "Listening…"
+                      : "Talk"}
+                </Button>
+              ) : null}
+              <Button
+                variant="default"
+                onClick={() => {
+                  const text = input;
+                  inputRef.current = "";
+                  setInput("");
+                  transcriptRef.current?.scrollToEnd();
+                  void startTurn(text, autopilot);
+                }}
+                disabled={!isUsersTurn || mic !== "off"}
+              >
+                {actionLabel}
+              </Button>
+            </div>
           </div>
           <p className="mt-2 text-xs text-ink-faint">
             If the box is empty, {actionLabel === "Skip" ? "Skip" : "Send"} will advance the conversation.

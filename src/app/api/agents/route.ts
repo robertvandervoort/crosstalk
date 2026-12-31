@@ -1,4 +1,5 @@
 import { createAgent, listAgentsPublic, readCharacterFields } from "@/lib/repos/agents";
+import { readVoice } from "@/lib/voice/voices";
 
 export const runtime = "nodejs";
 
@@ -39,6 +40,7 @@ export async function POST(request: Request) {
         : body.maxResponseTokens === null
           ? null
           : Number(body.maxResponseTokens),
+    voice: readVoice(body.voice),
     enabled: body.enabled === undefined ? true : Boolean(body.enabled),
     sortOrder: typeof body.sortOrder === "number" ? body.sortOrder : Number(body.sortOrder ?? 0),
   });

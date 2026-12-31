@@ -24,6 +24,7 @@ export type AgentPublic = AgentCharacterFields & {
   contextWindowTokens: number | null;
   temperature: number | null;
   maxResponseTokens: number | null;
+  voice: string | null;
   enabled: boolean;
   sortOrder: number;
   createdAt: Date;
@@ -51,6 +52,7 @@ export type AgentCreateInput = Partial<AgentCharacterFields> & {
   contextWindowTokens?: number | null;
   temperature?: number | null;
   maxResponseTokens?: number | null;
+  voice?: string | null;
   enabled?: boolean;
   sortOrder?: number;
 };
@@ -99,6 +101,7 @@ function toPublic(agent: Prisma.AgentGetPayload<typeof publicQuery>): AgentPubli
     contextWindowTokens: agent.contextWindowTokens,
     temperature: agent.temperature ?? null,
     maxResponseTokens: agent.maxResponseTokens ?? null,
+    voice: agent.voice,
     enabled: agent.enabled,
     sortOrder: agent.sortOrder,
     createdAt: agent.createdAt,
@@ -159,6 +162,7 @@ export async function createAgent(input: AgentCreateInput): Promise<AgentPublic>
       contextWindowTokens: input.contextWindowTokens ?? null,
       temperature: input.temperature ?? null,
       maxResponseTokens: input.maxResponseTokens ?? null,
+      voice: input.voice ?? null,
       enabled: input.enabled ?? true,
       sortOrder: input.sortOrder ?? 0,
       nickname: input.nickname ?? null,
@@ -198,6 +202,7 @@ export async function updateAgent(
   if (patch.maxResponseTokens !== undefined)
     data.maxResponseTokens =
       patch.maxResponseTokens === null ? null : Number(patch.maxResponseTokens);
+  if (patch.voice !== undefined) data.voice = patch.voice;
   if (patch.enabled !== undefined) data.enabled = Boolean(patch.enabled);
   if (patch.sortOrder !== undefined) data.sortOrder = Number(patch.sortOrder);
 

@@ -39,13 +39,20 @@ import {
   truncateText,
 } from "@/lib/observability/llm";
 import { emitChatMessageLog } from "@/lib/observability/chat";
+import { createSpeechPacer } from "@/lib/voice/pacing";
+import { readVoice, SPOKEN_REPLY_INSTRUCTIONS } from "@/lib/voice/voices";
 
 export const runtime = "nodejs";
 
 type TurnRequestBody = {
   userText?: string;
   autopilot?: boolean;
+  /** Characters that have a voice also speak their replies. */
+  speak?: boolean;
 };
+
+// How much speech may still be waiting to be heard when the next character starts.
+const SPEECH_LEAD_MS = 4000;
 
 function isTruthyEnv(v: string | undefined): boolean {
   if (!v) return false;
@@ -147,6 +154,8 @@ export async function POST(
         const body = (await request.json().catch(() => ({}))) as TurnRequestBody;
         const userText = (body.userText ?? "").trim();
         const autopilot = Boolean(body.autopilot);
+        const speak = Boolean(body.speak);
+        const pacer = createSpeechPacer();
 
         const userName = await getUserName();
         const aboutMe = await getAboutMe();
@@ -438,6 +447,7 @@ export async function POST(
 
         outer: while (true) {
           for (const agent of agentsInOrder as any[]) {
+            await pacer.waitUntilLeft(SPEECH_LEAD_MS, abortController.signal);
             if (abortController.signal.aborted) {
               send("stopped", {});
               await prisma.run.update({
@@ -484,6 +494,7 @@ export async function POST(
             }
 
             const agentName = String(agent.name || "").trim() || "AI";
+            const voice = speak ? readVoice(agent.voice) : null;
             const memorySummaryBlock = latestSummary?.content?.trim()
               ? `Conversation summary so far:\n${latestSummary.content.trim()}`
               : "";
@@ -518,8 +529,10 @@ export async function POST(
               aboutMeBlock,
               memorySummaryBlock,
               responseGuidelinesBlock,
-              stopToolEnabled,
+              // The tool call is a line of JSON in the reply, which would be read out.
+              stopToolEnabled: stopToolEnabled && !voice,
               stopToolInstructions: STOP_AUTOPILOT_TOOL_INSTRUCTIONS,
+              spokenReplyInstructions: voice ? SPOKEN_REPLY_INSTRUCTIONS : undefined,
             });
             const trimmed = trimMessagesToContextWindow({
               messages: built.messages,
@@ -605,6 +618,19 @@ export async function POST(
                         temperature: typeof agent.temperature === "number" ? agent.temperature : undefined,
                         maxTokens,
                         signal: abortController.signal,
+                        ...(voice
+                          ? {
+                              voice,
+                              onAudio: (chunk) => {
+                                pacer.add(chunk);
+                                send("agent_audio", {
+                                  agentId: agent.id,
+                                  sampleRate: chunk.sampleRate,
+                                  pcm: chunk.pcm.toString("base64"),
+                                });
+                              },
+                            }
+                          : {}),
                       }),
                       {
                         onDelta: (delta) => send("agent_delta", { agentId: agent.id, delta }),

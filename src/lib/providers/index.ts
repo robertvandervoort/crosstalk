@@ -35,7 +35,11 @@ export function createAdapterForEndpoint(params: {
     case "OPENAI_COMPATIBLE": {
       if (!endpoint.baseUrl)
         throw new Error("OpenAI-compatible endpoint requires a baseUrl");
-      return createOpenAICompatibleAdapter({ baseUrl: endpoint.baseUrl, apiKey });
+      return createOpenAICompatibleAdapter({
+        baseUrl: endpoint.baseUrl,
+        apiKey,
+        requestTextOnly: endpoint.providerType === "VLLM",
+      });
     }
     case "ANTHROPIC": {
       if (!apiKey) throw new Error("Anthropic endpoint requires an API key");

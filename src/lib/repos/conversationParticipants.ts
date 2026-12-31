@@ -13,6 +13,7 @@ export type ConversationParticipantView = {
     contextWindowTokens: number | null;
     temperature: number | null;
     maxResponseTokens: number | null;
+    voice: string | null;
     enabled: boolean;
     endpoint: {
       id: string;
@@ -89,6 +90,7 @@ function toViewFromAgent(params: {
         typeof a.maxResponseTokens === "number" && Number.isFinite(a.maxResponseTokens)
           ? a.maxResponseTokens
           : null,
+      voice: a.voice ?? null,
       enabled: Boolean(a.enabled),
       endpoint: {
         id: String(a.endpoint?.id ?? ""),

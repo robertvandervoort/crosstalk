@@ -2,6 +2,7 @@
 
 import * as React from "react";
 
+import { VOICES, voiceLabel } from "@/lib/voice/voices";
 import { AgentAvatar, agentAvatarUrl } from "@/components/agent-avatar";
 import { Button } from "@/components/ui/button";
 
@@ -49,6 +50,7 @@ export function AgentsClient() {
     contextWindowTokens: string;
     temperature: string;
     maxResponseTokens: string;
+    voice: string;
     systemPrompt: string;
     characterDescription: string;
     enabled: boolean;
@@ -59,6 +61,7 @@ export function AgentsClient() {
     contextWindowTokens: "",
     temperature: "0.70",
     maxResponseTokens: "",
+    voice: "",
     systemPrompt: "",
     characterDescription: "",
     enabled: true,
@@ -72,6 +75,7 @@ export function AgentsClient() {
       contextWindowTokens: "",
       temperature: "0.70",
       maxResponseTokens: "",
+      voice: "",
       systemPrompt: "",
       characterDescription: "",
       enabled: true,
@@ -250,6 +254,7 @@ export function AgentsClient() {
                     maxResponseTokens: agentDraft.maxResponseTokens
                       ? Number(agentDraft.maxResponseTokens)
                       : null,
+                    voice: agentDraft.voice || null,
                     systemPrompt: agentDraft.systemPrompt,
                     characterDescription: agentDraft.characterDescription,
                     enabled: agentDraft.enabled,
@@ -401,6 +406,23 @@ export function AgentsClient() {
                   placeholder="(optional)"
                   inputMode="numeric"
                 />
+              </label>
+
+              <label className="grid gap-1 text-sm sm:max-w-[320px]">
+                <span className="text-ink/80">Voice</span>
+                <select
+                  className="h-10 rounded-md border border-ink/10 bg-well px-3 text-sm outline-none focus:border-ink/30"
+                  value={agentDraft.voice}
+                  onChange={(e) => setAgentDraft((d) => ({ ...d, voice: e.target.value }))}
+                >
+                  <option value="">Text only</option>
+                  {VOICES.map((v) => (
+                    <option key={v} value={v}>
+                      {voiceLabel(v)}
+                    </option>
+                  ))}
+                </select>
+                <span className="text-xs text-ink-faint">Needs a Qwen3-Omni model.</span>
               </label>
             </div>
 
@@ -680,6 +702,23 @@ function AgentCard(props: {
                   props.onPatch({ maxResponseTokens: raw ? Number(raw) : null });
                 }}
               />
+            </label>
+
+            <label className="grid gap-1 text-sm">
+              <span className="text-ink/80">Voice</span>
+              <select
+                className="h-10 rounded-md border border-ink/10 bg-well px-3 text-sm outline-none focus:border-ink/30"
+                value={a.voice ?? ""}
+                onChange={(e) => props.onPatch({ voice: e.target.value || null })}
+              >
+                <option value="">Text only</option>
+                {VOICES.map((v) => (
+                  <option key={v} value={v}>
+                    {voiceLabel(v)}
+                  </option>
+                ))}
+              </select>
+              <span className="text-xs text-ink-faint">Needs a Qwen3-Omni model.</span>
             </label>
 
             <div className="grid gap-1 text-sm sm:col-span-2">

@@ -66,6 +66,8 @@ model Agent {
   contextWindowTokens  Int?
   temperature          Float?
   maxResponseTokens    Int?
+  // Speaker name for replies that are spoken aloud. Null keeps the agent text only.
+  voice                String?
   enabled              Boolean  @default(true)
   sortOrder            Int      @default(0)
   createdAt            DateTime @default(now())

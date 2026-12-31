@@ -7,6 +7,7 @@ import type {
 } from "./types";
 
 import { parseSSE } from "@/lib/streaming/sse";
+import { readAudioChunk } from "@/lib/voice/wav";
 
 type OpenAIModelListResponse = {
   data?: Array<{ id: string }>;
@@ -23,8 +24,13 @@ type OpenAIChatCompletionChunk = {
     total_tokens?: number;
   };
   id?: string;
+  /** vLLM-Omni marks each chunk as "text" or "audio". Audio arrives as base64 in `content`. */
+  modality?: string;
   error?: { message?: string };
 };
+
+const TRANSCRIBE_PROMPT =
+  "Transcribe the audio into text. Reply with only the words that are spoken, in the language they are spoken in. Do not answer them.";
 
 function urlJoin(baseUrl: string, path: string): string {
   return new URL(path, baseUrl).toString();
@@ -39,6 +45,8 @@ export function createOpenAICompatibleAdapter(params: {
   baseUrl: string;
   apiKey: string | null;
   includeUsageInStream?: boolean;
+  /** Ask for text explicitly. vLLM-Omni speaks every reply unless told not to. */
+  requestTextOnly?: boolean;
 }): EndpointAdapter {
   const { baseUrl, apiKey } = params;
   const includeUsageInStream = Boolean(params.includeUsageInStream);
@@ -67,12 +75,50 @@ export function createOpenAICompatibleAdapter(params: {
       return ids.map((id) => ({ id }));
     },
 
+    async transcribe({ model, wav, signal }): Promise<string> {
+      const res = await fetch(urlJoin(baseUrl, "/v1/chat/completions"), {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...buildAuthHeaders(apiKey),
+        },
+        body: JSON.stringify({
+          model,
+          messages: [
+            {
+              role: "user",
+              content: [
+                {
+                  type: "input_audio",
+                  input_audio: { data: wav.toString("base64"), format: "wav" },
+                },
+                { type: "text", text: TRANSCRIBE_PROMPT },
+              ],
+            },
+          ],
+          temperature: 0,
+          modalities: ["text"],
+        }),
+        signal,
+      });
+      if (!res.ok) {
+        const body = await res.text().catch(() => "");
+        throw new Error(`Transcription failed (${res.status}): ${body || res.statusText}`);
+      }
+      const json = (await res.json()) as {
+        choices?: Array<{ message?: { content?: string | null } }>;
+      };
+      return String(json.choices?.[0]?.message?.content ?? "").trim();
+    },
+
     async *streamChat({
       model,
       messages,
       temperature,
       maxTokens,
       signal,
+      voice,
+      onAudio,
     }: StreamChatParams): AsyncGenerator<string, StreamChatResult, void> {
       let usage: StreamChatUsage | undefined = undefined;
       let finishReason: string | undefined = undefined;
@@ -90,6 +136,11 @@ export function createOpenAICompatibleAdapter(params: {
           temperature,
           max_tokens: maxTokens,
           stream: true,
+          ...(voice
+            ? { modalities: ["text", "audio"], speaker: voice }
+            : params.requestTextOnly
+              ? { modalities: ["text"] }
+              : {}),
           ...(includeUsageInStream ? { stream_options: { include_usage: true } } : {}),
         }),
         signal,
@@ -102,6 +153,7 @@ export function createOpenAICompatibleAdapter(params: {
         );
       }
 
+      let sampleRate = 24000;
       for await (const msg of parseSSE(res.body)) {
         if (msg.data === "[DONE]") {
           return { usage, finishReason, providerRequestId };
@@ -132,12 +184,21 @@ export function createOpenAICompatibleAdapter(params: {
         }
 
         const delta = chunk.choices?.[0]?.delta?.content;
+        if (chunk.modality === "audio") {
+          if (delta) {
+            const audio = readAudioChunk(Buffer.from(delta, "base64"), sampleRate);
+            sampleRate = audio.sampleRate;
+            if (audio.pcm.length > 0) onAudio?.(audio);
+          }
+          continue;
+        }
         if (delta) yield delta;
 
         const finish = chunk.choices?.[0]?.finish_reason;
         if (finish) {
           finishReason = String(finish);
-          return { usage, finishReason, providerRequestId };
+          // The words finish before the speech does, so a spoken reply is read to its end.
+          if (!voice) return { usage, finishReason, providerRequestId };
         }
       }
 

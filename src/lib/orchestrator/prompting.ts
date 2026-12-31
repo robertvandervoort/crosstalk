@@ -75,6 +75,7 @@ export function composeCombinedSystemPrompt(params: {
   responseGuidelinesBlock: string;
   stopToolEnabled: boolean;
   stopToolInstructions: string;
+  spokenReplyInstructions?: string;
 }): string {
   const {
     scenarioText,
@@ -93,6 +94,7 @@ export function composeCombinedSystemPrompt(params: {
     agentPrompt,
     responseGuidelinesBlock,
     stopToolEnabled ? stopToolInstructions : "",
+    params.spokenReplyInstructions ?? "",
   ]
     .filter((p) => p && String(p).trim())
     .join("\n\n");
@@ -110,6 +112,8 @@ export function buildProviderMessagesForAgentTurn(params: {
   responseGuidelinesBlock: string;
   stopToolEnabled: boolean;
   stopToolInstructions: string;
+  /** Set when the reply is spoken aloud. */
+  spokenReplyInstructions?: string;
   /** Agent instructions that belong after the chat history. */
   postHistoryInstructions?: string;
   /** Lorebook text to place among the most recent messages. */
@@ -143,6 +147,7 @@ export function buildProviderMessagesForAgentTurn(params: {
     responseGuidelinesBlock,
     stopToolEnabled,
     stopToolInstructions,
+    spokenReplyInstructions: params.spokenReplyInstructions,
   });
 
   const withSystem = withSystemPrompt(

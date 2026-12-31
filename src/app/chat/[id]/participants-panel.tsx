@@ -36,6 +36,7 @@ export type Participant = {
     contextWindowTokens: number | null;
     temperature: number | null;
     maxResponseTokens: number | null;
+    voice: string | null;
     endpoint: {
       id: string;
       name: string;
