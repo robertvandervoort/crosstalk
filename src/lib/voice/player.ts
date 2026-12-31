@@ -6,6 +6,9 @@ export class SpeechPlayer {
   private playing = new Set<AudioBufferSourceNode>();
   private nextAt = 0;
 
+  /** `onSpeaking` is told when sound starts and when it has all been played or stopped. */
+  constructor(private onSpeaking: (speaking: boolean) => void) {}
+
   /** Browsers only allow sound after a click, so call this from one. */
   unlock() {
     this.context ??= new AudioContext({ sampleRate: 24000 });
@@ -22,12 +25,16 @@ export class SpeechPlayer {
     const source = context.createBufferSource();
     source.buffer = buffer;
     source.connect(context.destination);
-    source.onended = () => this.playing.delete(source);
+    source.onended = () => {
+      this.playing.delete(source);
+      if (this.playing.size === 0) this.onSpeaking(false);
+    };
     // A short lead after silence covers small delays between the first pieces.
     if (this.nextAt < context.currentTime) this.nextAt = context.currentTime + 0.15;
     source.start(this.nextAt);
     this.nextAt += buffer.duration;
     this.playing.add(source);
+    this.onSpeaking(true);
   }
 
   /** Goes quiet at once and drops everything still waiting to be played. */
@@ -38,5 +45,6 @@ export class SpeechPlayer {
     }
     this.playing.clear();
     this.nextAt = 0;
+    this.onSpeaking(false);
   }
 }

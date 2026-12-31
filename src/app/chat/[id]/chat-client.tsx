@@ -535,6 +535,7 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
   const recordingRef = React.useRef<Recording | null>(null);
   const [mic, setMic] = React.useState<"off" | "starting" | "recording" | "transcribing">("off");
   const [voicesOn, setVoicesOn] = React.useState(true);
+  const [speaking, setSpeaking] = React.useState(false);
   const voicesOnRef = React.useRef(true);
   const transcriptRef = React.useRef<StickToBottomHandle | null>(null);
   const transcriptRevealedRef = React.useRef(false);
@@ -925,7 +926,7 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
       if (wantsAutopilot) body.autopilot = true;
       if (hasVoices && voicesOnRef.current) {
         body.speak = true;
-        playerRef.current ??= new SpeechPlayer();
+        playerRef.current ??= new SpeechPlayer(setSpeaking);
         playerRef.current.unlock();
       }
 
@@ -1860,7 +1861,7 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
             variant="danger"
             size="sm"
             onClick={() => void stop()}
-            disabled={!running}
+            disabled={!running && !speaking}
           >
             Stop
           </Button>

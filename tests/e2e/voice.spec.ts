@@ -85,9 +85,13 @@ test("plays a spoken reply without gaps, and stays quiet with voices off", async
     expect(played[i]!.at).toBeCloseTo(played[i - 1]!.at + played[i - 1]!.seconds, 3);
   expect(turns[0]!.speak).toBe(true);
 
-  await page.getByLabel("Voices").uncheck();
-  expect(await page.evaluate(() => (window as unknown as SoundWindow).__stopped)).toBeGreaterThan(0);
+  // The reply is complete, but it can still be silenced while it plays.
   await expect(page.getByRole("button", { name: "Skip" })).toBeEnabled();
+  await page.getByRole("button", { name: "Stop" }).click();
+  await expect(page.getByRole("button", { name: "Stop" })).toBeDisabled();
+  expect(await page.evaluate(() => (window as unknown as SoundWindow).__stopped)).toBeGreaterThan(0);
+
+  await page.getByLabel("Voices").uncheck();
   await page.getByRole("button", { name: "Skip" }).click();
   await expect.poll(() => turns.length).toBe(2);
   expect(turns[1]!.speak).toBeUndefined();
