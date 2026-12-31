@@ -29,8 +29,9 @@ export class SpeechPlayer {
       this.playing.delete(source);
       if (this.playing.size === 0) this.onSpeaking(false);
     };
-    // A short lead after silence covers small delays between the first pieces.
-    if (this.nextAt < context.currentTime) this.nextAt = context.currentTime + 0.15;
+    // The first pieces of a reply arrive about 0.2 s slower than they play. Starting a
+    // little late hides that pause.
+    if (this.nextAt < context.currentTime) this.nextAt = context.currentTime + 0.4;
     source.start(this.nextAt);
     this.nextAt += buffer.duration;
     this.playing.add(source);
