@@ -1,7 +1,6 @@
 # All three stages on one 32 GB GPU: one reply at a time and 16384 tokens of context.
-# With 8192 tokens and a 16-bit cache it runs on an RTX 5090, where it uses about 31 of 31.5 GB. The
-# 8-bit cache holds twice the context in the same room. NOT TRIED YET on such a card: README.md says
-# how to go back.
+# Runs on an RTX 5090, where the card is almost full (about 31000 of 32607 MiB, desktop included). The
+# 8-bit cache holds twice the context of a 16-bit one in the same room.
 base_config: qwen3_omni_moe.yaml
 connectors:
   connector_of_shared_memory:
@@ -20,7 +19,7 @@ stages:
     kv_cache_dtype: int8_per_token_head
     kv_cache_memory_bytes: 838860800 # 800 MiB
     max_model_len: 16384
-    max_num_batched_tokens: 8192 # a longer prompt is read in two parts, which takes no extra memory
+    max_num_batched_tokens: 1024 # with 8192 it spilled into normal memory: long prompts took 20 to 50 times as long
     max_num_seqs: 1
     enforce_eager: true
     moe_backend: marlin # the one that takes the 4-bit weights
@@ -33,7 +32,7 @@ stages:
     kv_cache_dtype: int8_per_token_head
     kv_cache_memory_bytes: 184549376 # 176 MiB
     max_model_len: 16384
-    max_num_batched_tokens: 8192
+    max_num_batched_tokens: 1024
     max_num_seqs: 1
     enforce_eager: true
   # Code2Wav, 16-bit: weights of about 0.4 GiB, and no cache. It uses what the others leave free.
