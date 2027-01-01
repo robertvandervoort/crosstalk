@@ -1,5 +1,5 @@
 # Qwen3-Omni with speech for one 32 GB NVIDIA GPU. See README.md in the folder qwen3-omni.
-# NOT YET TRIED on a 32 GB card: it is tight, and may run out of memory.
+# NOT YET RUNNING on a 32 GB card: it is tight, and may run out of memory.
 name: qwen3-omni-32gb
 services:
   qwen3-omni:

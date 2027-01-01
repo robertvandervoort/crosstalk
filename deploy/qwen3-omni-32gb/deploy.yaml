@@ -1,5 +1,6 @@
-# All three stages on one 32 GB GPU. The shares are of the whole card and add up to 0.955.
-# One reply at a time and 8192 tokens of context. Not yet tried on a 32 GB card.
+# All three stages on one 32 GB GPU: one reply at a time and 8192 tokens of context.
+# The first try on a 32 GB card stopped at stage 1, which had no room left in its share for a cache.
+# The fixed cache size there is meant to solve that. It has not been run on such a card yet.
 base_config: qwen3_omni_moe.yaml
 connectors:
   connector_of_shared_memory:
@@ -10,7 +11,9 @@ connectors:
       codec_left_context_frames: 25
       codec_chunk_ramp: [4, 8, 16, 25]
 stages:
-  - stage_id: 0 # Thinker, 4-bit: about 18.5 GiB without the part that looks at pictures
+  # Thinker, 4-bit: about 19.2 GiB without the part that looks at pictures. 8192 tokens need 0.75 GiB
+  # of cache on top, so a smaller share does not work.
+  - stage_id: 0
     devices: "0"
     gpu_memory_utilization: 0.66
     max_model_len: 8192
@@ -19,14 +22,18 @@ stages:
     enforce_eager: true
     moe_backend: marlin # the one that takes the 4-bit weights
     limit_mm_per_prompt: { image: 0, video: 0, audio: 1 }
-  - stage_id: 1 # Talker, 16-bit: about 6.3 GiB
+  # Talker, 16-bit: weights of about 6.3 GiB. The server needs more than its share just to run, so the
+  # cache gets a fixed size, and the share no longer limits it. 8192 tokens need 160 MiB.
+  - stage_id: 1
     devices: "0"
     gpu_memory_utilization: 0.235
+    kv_cache_memory_bytes: 268435456 # 256 MiB
     max_model_len: 8192
     max_num_batched_tokens: 8192
     max_num_seqs: 1
     enforce_eager: true
-  - stage_id: 2 # Code2Wav, 16-bit: about 0.4 GiB
+  # Code2Wav, 16-bit: weights of about 0.4 GiB, and no cache. It uses what the others leave free.
+  - stage_id: 2
     devices: "0"
     gpu_memory_utilization: 0.06
     max_num_seqs: 1

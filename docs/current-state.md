@@ -281,7 +281,7 @@ Added 2027-01-01. Reference: `src/lib/tools/**`, `src/lib/mcp/**`.
 - Crosstalk has no login. Anyone who can open it can use the connected servers, such as a server with private notes.
 - Known limits (Qwen3-Omni): it sometimes uses a tool it does not need, works out the weekday from an earlier answer, or starts a reply with its own name.
 - Tool use with Anthropic and Ollama has not been tried against the live services.
-- Docker Compose setups for a Qwen3-Omni server are in `deploy/qwen3-omni` (48 GB or more) and `deploy/qwen3-omni-32gb` (not yet tried on such a card). Both share `deploy/qwen3-omni/prepare.py`, which downloads the weights or uses the folder in `QWEN3_OMNI_WEIGHTS`.
+- Docker Compose setups for a Qwen3-Omni server are in `deploy/qwen3-omni` (48 GB or more) and `deploy/qwen3-omni-32gb` (not yet running on such a card). Both share `deploy/qwen3-omni/prepare.py`, which downloads the weights or uses the folder in `QWEN3_OMNI_WEIGHTS`.
 - Coverage: `src/lib/tools/tools.test.ts`, `src/lib/providers/openai_compatible.test.ts`, `tests/e2e/tools.spec.ts`.
 
 ### Autopilot behavior (AI-only loop)
