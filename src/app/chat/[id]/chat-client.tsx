@@ -15,7 +15,7 @@ import { ConversationTitleEditor } from "@/components/conversation-title-editor"
 import { StickToBottom, type StickToBottomHandle } from "@/components/stick-to-bottom";
 import { normalizeMathDelimiters } from "@/lib/markdown/math";
 import { SpeechPlayer } from "@/lib/voice/player";
-import { startRecording, type Recording } from "@/lib/voice/recorder";
+import { startRecording, type Microphone, type Recording } from "@/lib/voice/recorder";
 import {
   ParticipantsPanel,
   type AvailableParticipantsPageInfo,
@@ -534,6 +534,9 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
   const playerRef = React.useRef<SpeechPlayer | null>(null);
   const recordingRef = React.useRef<Recording | null>(null);
   const [mic, setMic] = React.useState<"off" | "starting" | "recording" | "transcribing">("off");
+  const [micLevel, setMicLevel] = React.useState(0);
+  const [microphones, setMicrophones] = React.useState<Microphone[]>([]);
+  const [microphoneId, setMicrophoneId] = React.useState("");
   const [voicesOn, setVoicesOn] = React.useState(true);
   const [speaking, setSpeaking] = React.useState(false);
   const voicesOnRef = React.useRef(true);
@@ -861,12 +864,25 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
     playerRef.current?.stop();
     setMic("starting");
     try {
-      recordingRef.current = await startRecording();
+      const recording = await startRecording(
+        window.localStorage.getItem("crosstalk.microphone"),
+        setMicLevel,
+      );
+      recordingRef.current = recording;
+      setMicrophones(recording.microphones);
+      setMicrophoneId(recording.microphone.id);
       setMic("recording");
     } catch (e) {
       setMic("off");
       setError(e instanceof Error ? e.message : "The microphone could not be started");
     }
+  }
+
+  function changeMicrophone(id: string) {
+    window.localStorage.setItem("crosstalk.microphone", id);
+    recordingRef.current?.cancel();
+    recordingRef.current = null;
+    void startTalking();
   }
 
   async function finishTalking() {
@@ -883,7 +899,7 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
       });
       if (!res.ok) throw new Error((await res.text()) || `Transcription failed (${res.status})`);
       const { text } = (await res.json()) as { text: string };
-      if (!text) throw new Error("No words were heard. Try again.");
+      if (!text) throw new Error("No words were heard. Press Talk and check that the level bar moves when you speak. If it does not, pick another microphone.");
       transcriptRef.current?.scrollToEnd();
       void startTurn(text, autopilotRef.current);
     } catch (e) {
@@ -1977,6 +1993,35 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
               </Button>
             </div>
           </div>
+          {mic === "recording" ? (
+            <div className="mt-3 flex flex-wrap items-center gap-3 text-sm">
+              <label className="flex items-center gap-2">
+                <span className="text-ink/80">Microphone</span>
+                <select
+                  className="h-9 max-w-72 rounded-md border border-ink/10 bg-well px-2 text-sm outline-none focus:border-ink/30"
+                  value={microphoneId}
+                  onChange={(e) => changeMicrophone(e.target.value)}
+                >
+                  {microphones.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div
+                role="meter"
+                aria-label="Microphone level"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Math.round(micLevel * 100)}
+                className="h-2 w-40 overflow-hidden rounded-full bg-ink/10"
+              >
+                <div className="h-full bg-green-600" style={{ width: `${micLevel * 100}%` }} />
+              </div>
+              <span className="text-xs text-ink/60">The bar moves when you are heard.</span>
+            </div>
+          ) : null}
           <p className="mt-2 text-xs text-ink-faint">
             If the box is empty, {actionLabel === "Skip" ? "Skip" : "Send"} will advance the conversation.
           </p>

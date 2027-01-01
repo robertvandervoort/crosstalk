@@ -119,4 +119,15 @@ describe("OpenAI-compatible adapter", () => {
       expect(body.speaker).toBeUndefined();
     }
   });
+
+  it("returns the words of a recording, and nothing when nobody speaks", async () => {
+    const fetchMock = vi.mocked(fetch);
+    const adapter = createOpenAICompatibleAdapter({ baseUrl: "http://example.test", apiKey: null });
+    for (const [reply, expected] of [[" Hello. ", "Hello."], ["[silence]", ""]] as const) {
+      fetchMock.mockResolvedValueOnce(
+        new Response(JSON.stringify({ choices: [{ message: { content: reply } }] })),
+      );
+      expect(await adapter.transcribe!({ model: "m", wav: Buffer.from("x") })).toBe(expected);
+    }
+  });
 });

@@ -251,6 +251,7 @@ Added 2026-12-31 13:53 CST. Needs an endpoint that serves Qwen3-Omni with vLLM-O
 - **Pacing** (`src/lib/voice/pacing.ts`): speech is made faster than it plays, so the server starts the next agent only when 4 seconds or less are left to hear. This keeps autopilot from running ahead of the listener.
 - **Playback** (`src/lib/voice/player.ts`): pieces are scheduled back to back with Web Audio. **Stop**, turning **Voices** off and pressing **Talk** all silence it. The Voices switch is saved per browser (`localStorage`, `crosstalk.voices`).
 - **Microphone** (`src/lib/voice/recorder.ts`): **Talk** records, **Send speech** ends it. The browser converts the recording to a 16 kHz WAV, the model of the first active agent with a voice writes it down, and the text is sent as the user's message. Browsers only allow the microphone over https or on `localhost`.
+  - While recording, the chat shows a level bar and a microphone picker (saved per browser, `crosstalk.microphone`). A silent recording is refused with the microphone's name, because the model makes up a sentence for silence.
 - Audio is not stored. Regenerating a message is text only.
 - The stop-autopilot tool is left out for spoken replies, because its JSON line would be read aloud. A chat where every agent speaks runs on autopilot until the user stops it.
 - Coverage: `src/lib/voice/voice.test.ts`, `src/lib/providers/openai_compatible.test.ts`, `tests/e2e/voice.spec.ts`.

@@ -11,6 +11,22 @@ export function decodePcm16(base64: string): Float32Array<ArrayBuffer> {
   return out;
 }
 
+/**
+ * How loud the loudest moment is, from 0 to 1. Without this check a silent recording is a
+ * trap: the model makes up a short sentence for it.
+ */
+export function loudestMoment(samples: Float32Array, sampleRate: number): number {
+  const size = Math.max(1, Math.round(sampleRate / 20));
+  let loudest = 0;
+  for (let from = 0; from < samples.length; from += size) {
+    const to = Math.min(samples.length, from + size);
+    let sum = 0;
+    for (let i = from; i < to; i++) sum += samples[i]! * samples[i]!;
+    loudest = Math.max(loudest, Math.sqrt(sum / (to - from)));
+  }
+  return loudest;
+}
+
 /** Writes mono samples in the range -1..1 as a 16-bit WAV file. */
 export function encodeWav(samples: Float32Array, sampleRate: number): Uint8Array<ArrayBuffer> {
   const bytes = new Uint8Array(44 + samples.length * 2);

@@ -43,7 +43,7 @@ export type StreamChatResult = {
 export type EndpointAdapter = {
   listModels: (signal?: AbortSignal) => Promise<ModelInfo[]>;
   streamChat: (params: StreamChatParams) => AsyncGenerator<string, StreamChatResult, void>;
-  /** Writes down what is said in a WAV recording. Only for servers that can listen. */
+  /** Writes down what is said in a WAV recording, or "" when nobody speaks. Only for servers that can listen. */
   transcribe?: (params: { model: string; wav: Buffer; signal?: AbortSignal }) => Promise<string>;
 };
 

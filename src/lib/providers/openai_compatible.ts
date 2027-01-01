@@ -29,8 +29,11 @@ type OpenAIChatCompletionChunk = {
   error?: { message?: string };
 };
 
+// Without a way to say "nothing", the model makes up a sentence when it only hears noise.
+const NOTHING_SAID = "[silence]";
 const TRANSCRIBE_PROMPT =
-  "Transcribe the audio into text. Reply with only the words that are spoken, in the language they are spoken in. Do not answer them.";
+  "Transcribe the audio into text. Reply with only the words that are spoken, in the language they are spoken in. Do not answer them. " +
+  `If nobody speaks in the audio, reply with exactly: ${NOTHING_SAID}`;
 
 function urlJoin(baseUrl: string, path: string): string {
   return new URL(path, baseUrl).toString();
@@ -108,7 +111,8 @@ export function createOpenAICompatibleAdapter(params: {
       const json = (await res.json()) as {
         choices?: Array<{ message?: { content?: string | null } }>;
       };
-      return String(json.choices?.[0]?.message?.content ?? "").trim();
+      const text = String(json.choices?.[0]?.message?.content ?? "").trim();
+      return text === NOTHING_SAID ? "" : text;
     },
 
     async *streamChat({

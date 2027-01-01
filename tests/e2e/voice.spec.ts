@@ -111,6 +111,14 @@ test("sends what was said into the microphone as the message", async ({ page }) 
   });
   await page.getByRole("button", { name: "Talk" }).click();
   await expect(page.getByRole("button", { name: "Send speech" })).toBeVisible();
+  const level = page.getByRole("meter", { name: "Microphone level" });
+  // The fake microphone beeps briefly twice a second, so look often.
+  await expect
+    .poll(async () => Number(await level.getAttribute("aria-valuenow")), { intervals: [30] })
+    .toBeGreaterThan(0);
+  expect(await page.getByRole("combobox", { name: "Microphone" }).locator("option").count()).toBeGreaterThan(1);
+  await page.getByRole("combobox", { name: "Microphone" }).selectOption({ index: 1 });
+  await expect(page.getByRole("button", { name: "Send speech" })).toBeVisible();
   await page.waitForTimeout(1500);
   await page.getByRole("button", { name: "Send speech" }).click();
 
@@ -123,6 +131,31 @@ test("sends what was said into the microphone as the message", async ({ page }) 
   expect(seconds).toBeLessThan(4);
   const samples = Array.from({ length: (wav.length - 44) / 2 }, (_, i) => wav.readInt16LE(44 + i * 2));
   expect(Math.max(...samples.slice(0, 60000))).toBeGreaterThan(100);
+});
+
+test("says so when the microphone is silent, and sends nothing", async ({ page }) => {
+  const turns = await openChat(page, "ethan");
+  let sent = 0;
+  await page.route("**/transcribe", (r) => {
+    sent++;
+    return r.fulfill({ json: { text: "Made up." } });
+  });
+  // A real recording of a stream that carries no sound, like a muted or unused microphone.
+  await page.evaluate(() => {
+    const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async (constraints) => {
+      const stream = await real(constraints);
+      stream.getAudioTracks().forEach((track) => (track.enabled = false));
+      return stream;
+    };
+  });
+  await page.getByRole("button", { name: "Talk" }).click();
+  await expect(page.getByRole("button", { name: "Send speech" })).toBeVisible();
+  await page.waitForTimeout(1000);
+  await page.getByRole("button", { name: "Send speech" }).click();
+  await expect(page.getByText(/No sound came from/)).toBeVisible();
+  expect(sent).toBe(0);
+  expect(turns.length).toBe(0);
 });
 
 test("a chat without voices has no voice controls", async ({ page }) => {
