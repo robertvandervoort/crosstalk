@@ -1,0 +1,33 @@
+# Qwen3-Omni with speech for one NVIDIA GPU with 48 GB or more. See README.md in this folder.
+name: qwen3-omni
+services:
+  qwen3-omni:
+    image: vllm/vllm-omni:v0.34.0
+    ports:
+      - "${QWEN3_OMNI_BIND:-127.0.0.1}:8091:8091"
+    ipc: host
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    environment:
+      # Set when you have the weights in a folder of your own. Nothing is downloaded then.
+      OWN_WEIGHTS: ${QWEN3_OMNI_WEIGHTS:+yes}
+    volumes:
+      - ${QWEN3_OMNI_WEIGHTS:-weights}:/weights
+      - cache:/root/.cache
+      - ./deploy.yaml:/deploy.yaml:ro
+      - ./prepare.py:/prepare.py:ro
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - >-
+        python3 /prepare.py &&
+        exec vllm serve /tmp/model --omni --host 0.0.0.0 --port 8091
+        --served-model-name qwen3-omni --deploy-config /tmp/deploy.yaml
+        --init-timeout 1800 --stage-init-timeout 1800
+volumes:
+  weights:
+  cache:

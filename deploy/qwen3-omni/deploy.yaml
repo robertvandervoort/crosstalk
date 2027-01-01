@@ -1,0 +1,29 @@
+# All three stages on one GPU of 48 GB or more. The shares are of the whole card and add up to 0.95.
+# Up to four replies at a time and 32768 tokens of context.
+base_config: qwen3_omni_moe.yaml
+connectors:
+  connector_of_shared_memory:
+    name: SharedMemoryConnector
+    extra:
+      initial_codec_chunk_frames: 4
+      codec_chunk_frames: 25
+      codec_left_context_frames: 25
+      # Grow the pieces step by step. Going from 4 straight to 25 frames leaves a pause after the
+      # first word or two of every reply.
+      codec_chunk_ramp: [4, 8, 16, 25]
+stages:
+  - stage_id: 0 # Thinker, 4-bit: about 19.5 GiB
+    devices: "0"
+    gpu_memory_utilization: 0.62
+    max_model_len: 32768
+    max_num_seqs: 4
+    moe_backend: marlin # the one that takes the 4-bit weights
+  - stage_id: 1 # Talker, 16-bit: about 6.3 GiB
+    devices: "0"
+    gpu_memory_utilization: 0.25
+    max_model_len: 32768
+    max_num_seqs: 4
+  - stage_id: 2 # Code2Wav, 16-bit: about 0.4 GiB
+    devices: "0"
+    gpu_memory_utilization: 0.08
+    max_num_seqs: 4

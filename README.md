@@ -59,6 +59,13 @@ docker compose up --build
 4. Open:
 - `http://localhost:54321`
 
+### Voices: run Qwen3-Omni yourself
+
+Agents can speak and listen with Qwen3-Omni. Two Docker Compose setups start it on your own NVIDIA GPU:
+
+- [`deploy/qwen3-omni`](deploy/qwen3-omni/README.md): full size, for 48 GB or more
+- [`deploy/qwen3-omni-32gb`](deploy/qwen3-omni-32gb/README.md): trimmed, for 32 GB (not yet tried on such a card)
+
 ## Dev mode (hot reload)
 ### Option A: run locally (fastest)
 
