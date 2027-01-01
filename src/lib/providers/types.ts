@@ -8,6 +8,8 @@ export type ChatMessage =
 export type ModelInfo = {
   id: string;
   label?: string;
+  /** Longest context of the model, when the server says. */
+  contextTokens?: number;
 };
 
 export type StreamChatParams = {

@@ -10,7 +10,7 @@ import { parseSSE } from "@/lib/streaming/sse";
 import type { ToolCall } from "@/lib/tools/types";
 
 type AnthropicModelListResponse = {
-  data?: Array<{ id: string; display_name?: string }>;
+  data?: Array<{ id: string; display_name?: string; max_input_tokens?: number | null }>;
 };
 
 type AnthropicStreamEvent =
@@ -103,7 +103,7 @@ export function createAnthropicAdapter(params: {
 
       const json = (await res.json()) as AnthropicModelListResponse;
       const models = (json.data ?? [])
-        .map((m) => ({ id: m.id, label: m.display_name }))
+        .map((m) => ({ id: m.id, label: m.display_name, contextTokens: m.max_input_tokens ?? undefined }))
         .filter((m) => m.id)
         .sort((a, b) => a.id.localeCompare(b.id));
       return models;

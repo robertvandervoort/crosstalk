@@ -1,4 +1,4 @@
-import type { Endpoint, EndpointProviderType } from "@prisma/client";
+import { Prisma, type Endpoint, type EndpointProviderType } from "@prisma/client";
 
 import { prisma } from "@/lib/db";
 import { decryptSecret, encryptSecret } from "@/lib/crypto/secrets";
@@ -12,6 +12,8 @@ export type EndpointPublic = {
   sortOrder: number;
   createdAt: Date;
   updatedAt: Date;
+  /** Longest context of each model by model id, as far as the server reports it. */
+  modelContextTokens: Prisma.JsonValue;
   hasApiKey: boolean;
 };
 
@@ -91,6 +93,10 @@ export async function updateEndpoint(
     enabled: patch.enabled,
     sortOrder: patch.sortOrder,
   };
+
+  // Another server or another key can mean other models.
+  if (patch.providerType !== undefined || patch.baseUrl !== undefined || "apiKey" in patch)
+    data.modelContextTokens = Prisma.DbNull;
 
   if ("apiKey" in patch) {
     const apiKey = patch.apiKey?.trim() ? patch.apiKey.trim() : null;

@@ -1,5 +1,4 @@
-import { getEndpointForUse } from "@/lib/repos/endpoints";
-import { connectToEngine } from "@/lib/providers/connect";
+import { connectEndpoint } from "@/lib/repos/modelContext";
 
 export const runtime = "nodejs";
 
@@ -10,13 +9,7 @@ export async function POST(
   const { id } = await params;
 
   try {
-    const { endpoint, apiKey } = await getEndpointForUse(id);
-    const result = await connectToEngine({
-      providerType: endpoint.providerType,
-      baseUrl: endpoint.baseUrl ?? null,
-      apiKey,
-      signal: request.signal,
-    });
+    const result = await connectEndpoint(id, request.signal);
     return Response.json(result, { status: result.ok ? 200 : 502 });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Connect failed";

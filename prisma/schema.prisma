@@ -47,6 +47,9 @@ model Endpoint {
   apiKeyNonce      Bytes?
   apiKeyTag        Bytes?
 
+  /// Longest context of each model by model id, as the server reports it (null: not reported)
+  modelContextTokens Json?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

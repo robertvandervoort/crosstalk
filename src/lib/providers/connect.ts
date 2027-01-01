@@ -273,55 +273,15 @@ async function connectOpenAICompatible(params: {
   const { providerType, baseUrl, apiKey, signal } = params;
   try {
     const models = await createOpenAICompatibleAdapter({ baseUrl, apiKey }).listModels(signal);
-    const warnings: ConnectWarning[] = [];
-
-    let vllmMaxModelLen: number | null = null;
-    if (providerType === "VLLM") {
-      try {
-        const res = await fetch(urlJoin(baseUrl, "/metrics"), {
-          method: "GET",
-          headers: { ...buildAuthHeaders(apiKey) },
-          signal,
-        });
-        if (res.ok) {
-          const text = await res.text().catch(() => "");
-          const candidates: number[] = [];
-          for (const m of text.matchAll(
-            /max_model_len(?:\s*[:=]\s*|="|=')?(\d{3,6})(?:\"|')?/g,
-          )) {
-            const n = Number(m[1]);
-            if (Number.isFinite(n) && n > 0) candidates.push(n);
-          }
-          for (const m of text.matchAll(
-            /max_model_length(?:\s*[:=]\s*|="|=')?(\d{3,6})(?:\"|')?/g,
-          )) {
-            const n = Number(m[1]);
-            if (Number.isFinite(n) && n > 0) candidates.push(n);
-          }
-          if (candidates.length) vllmMaxModelLen = Math.max(...candidates);
-        } else {
-          warnings.push({
-            message: `vLLM metrics not available (HTTP ${res.status})`,
-          });
-        }
-      } catch (err) {
-        warnings.push({
-          message: "vLLM metrics request failed",
-          details: err instanceof Error ? { name: err.name, message: err.message } : err,
-        });
-      }
-    }
-
     return {
       ok: true,
       providerType,
       models: models.map((m) => ({
         id: m.id,
         label: m.label,
-        maxContextTokens: vllmMaxModelLen,
-        loadedContextTokens: vllmMaxModelLen,
+        maxContextTokens: m.contextTokens ?? null,
+        loadedContextTokens: m.contextTokens ?? null,
       })),
-      warnings: warnings.length ? warnings : undefined,
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : "Connect failed";
@@ -363,7 +323,11 @@ async function connectAnthropic(params: {
     return {
       ok: true,
       providerType,
-      models: models.map((m) => ({ id: m.id, label: m.label })),
+      models: models.map((m) => ({
+        id: m.id,
+        label: m.label,
+        maxContextTokens: m.contextTokens ?? null,
+      })),
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : "Anthropic connect failed";

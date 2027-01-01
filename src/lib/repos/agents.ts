@@ -1,6 +1,7 @@
 import type { EndpointProviderType, Prisma } from "@prisma/client";
 
 import { prisma } from "@/lib/db";
+import { clampContext, clampResponse, readTokens, storedModelContext } from "@/lib/llm/limits";
 
 /** Character card fields that are edited together with the agent. */
 export type AgentCharacterFields = {
@@ -21,7 +22,10 @@ export type AgentPublic = AgentCharacterFields & {
   characterDescription: string;
   systemPrompt: string;
   selectedModel: string | null;
+  /** The agent's own limit. Null means the model's maximum. */
   contextWindowTokens: number | null;
+  /** The model's maximum, or null when the server does not say. */
+  modelContextTokens: number | null;
   temperature: number | null;
   maxResponseTokens: number | null;
   voice: string | null;
@@ -95,6 +99,24 @@ function lorebookLinks(ids: string[]) {
   return Array.from(new Set(ids)).map((lorebookId, sortOrder) => ({ lorebookId, sortOrder }));
 }
 
+/** An agent's own limits, kept within what its model can take. */
+function ownLimits(agent: {
+  contextWindowTokens?: unknown;
+  maxResponseTokens?: unknown;
+  selectedModel?: string | null;
+  endpoint: { modelContextTokens: unknown };
+}) {
+  const modelMax = storedModelContext(agent.endpoint.modelContextTokens, agent.selectedModel);
+  const contextWindowTokens = clampContext(readTokens(agent.contextWindowTokens), modelMax);
+  return {
+    contextWindowTokens,
+    maxResponseTokens: clampResponse(
+      readTokens(agent.maxResponseTokens),
+      contextWindowTokens ?? modelMax,
+    ),
+  };
+}
+
 function toPublic(agent: Prisma.AgentGetPayload<typeof publicQuery>): AgentPublic {
   return {
     id: agent.id,
@@ -103,9 +125,9 @@ function toPublic(agent: Prisma.AgentGetPayload<typeof publicQuery>): AgentPubli
     characterDescription: agent.characterDescription,
     systemPrompt: agent.systemPrompt,
     selectedModel: agent.selectedModel,
-    contextWindowTokens: agent.contextWindowTokens,
+    modelContextTokens: storedModelContext(agent.endpoint.modelContextTokens, agent.selectedModel),
     temperature: agent.temperature ?? null,
-    maxResponseTokens: agent.maxResponseTokens ?? null,
+    ...ownLimits(agent),
     voice: agent.voice,
     clock: agent.clock,
     mcpServerIds: agent.mcpServers.map((s) => s.mcpServerId),
@@ -166,9 +188,8 @@ export async function createAgent(input: AgentCreateInput): Promise<AgentPublic>
       characterDescription: input.characterDescription?.trim() ?? "",
       systemPrompt: input.systemPrompt ?? "",
       selectedModel: input.selectedModel ?? null,
-      contextWindowTokens: input.contextWindowTokens ?? null,
+      ...ownLimits({ ...input, endpoint }),
       temperature: input.temperature ?? null,
-      maxResponseTokens: input.maxResponseTokens ?? null,
       voice: input.voice ?? null,
       clock: input.clock ?? false,
       mcpServers: { create: (input.mcpServerIds ?? []).map((mcpServerId) => ({ mcpServerId })) },
@@ -203,14 +224,14 @@ export async function updateAgent(
   if (patch.systemPrompt !== undefined) data.systemPrompt = String(patch.systemPrompt ?? "");
   if (patch.selectedModel !== undefined)
     data.selectedModel = patch.selectedModel ? String(patch.selectedModel) : null;
-  if (patch.contextWindowTokens !== undefined)
-    data.contextWindowTokens =
-      patch.contextWindowTokens === null ? null : Number(patch.contextWindowTokens);
   if (patch.temperature !== undefined)
     data.temperature = patch.temperature === null ? null : Number(patch.temperature);
-  if (patch.maxResponseTokens !== undefined)
-    data.maxResponseTokens =
-      patch.maxResponseTokens === null ? null : Number(patch.maxResponseTokens);
+  if (patch.contextWindowTokens !== undefined || patch.maxResponseTokens !== undefined) {
+    const current = await prisma.agent.findUniqueOrThrow({ where: { id }, include: { endpoint: true } });
+    const limits = ownLimits({ ...current, ...patch, endpoint: current.endpoint });
+    if (patch.contextWindowTokens !== undefined) data.contextWindowTokens = limits.contextWindowTokens;
+    if (patch.maxResponseTokens !== undefined) data.maxResponseTokens = limits.maxResponseTokens;
+  }
   if (patch.voice !== undefined) data.voice = patch.voice;
   if (patch.clock !== undefined) data.clock = patch.clock;
   if (patch.mcpServerIds !== undefined)

@@ -23,6 +23,28 @@ afterEach(() => {
 });
 
 describe("connectToEngine", () => {
+  it("reads each model's context from an OpenAI-compatible server", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse(200, {
+        data: [
+          { id: "b", max_model_len: 32768 },
+          { id: "a", context_length: 8192 },
+          { id: "c" },
+        ],
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock as any);
+    for (const providerType of ["VLLM", "OPENAI_COMPATIBLE"] as const) {
+      const res = await connectToEngine({ providerType, baseUrl: "http://localhost:8000", apiKey: null });
+      expect(res.models.map((m) => [m.id, m.loadedContextTokens])).toEqual([
+        ["a", 8192],
+        ["b", 32768],
+        ["c", null],
+      ]);
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it("parses LM Studio model context metadata", async () => {
     const fetchMock = vi.fn(async (url: any) => {
       const u = String(url);

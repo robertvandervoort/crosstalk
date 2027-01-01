@@ -21,7 +21,7 @@ The UI is served on **port 54321**.
 - Run a conversation where:
   - The user goes first.
   - Agents respond **in order**.
-  - Each agent sees **full conversation history so far**, trimmed to fit its configured context window.
+  - Each agent sees **full conversation history so far**, trimmed to fit its context window. Crosstalk reads the model's maximum from the server.
 - User controls:
   - **Send / Skip** (Skip appears if the input is empty)
   - **Stop** (cancels the current AI generation; partial output is discarded)
@@ -64,7 +64,7 @@ docker compose up --build
 Agents can speak and listen with Qwen3-Omni. Two Docker Compose setups start it on your own NVIDIA GPU:
 
 - [`deploy/qwen3-omni`](deploy/qwen3-omni/README.md): full size, for 48 GB or more
-- [`deploy/qwen3-omni-32gb`](deploy/qwen3-omni-32gb/README.md): trimmed, for 32 GB (not yet running on such a card)
+- [`deploy/qwen3-omni-32gb`](deploy/qwen3-omni-32gb/README.md): trimmed, for 32 GB
 
 ## Dev mode (hot reload)
 ### Option A: run locally (fastest)

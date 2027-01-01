@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db";
+import { effectiveLimits, storedModelContext } from "@/lib/llm/limits";
 
 export type ConversationParticipantView = {
   agentId: string;
@@ -80,16 +81,10 @@ function toViewFromAgent(params: {
       characterDescription: String(a.characterDescription || ""),
       avatarVersion: a.avatar?.updatedAt ? new Date(a.avatar.updatedAt).getTime() : null,
       selectedModel: a.selectedModel ?? null,
-      contextWindowTokens:
-        typeof a.contextWindowTokens === "number" && Number.isFinite(a.contextWindowTokens)
-          ? a.contextWindowTokens
-          : null,
+      // The limits in use, which are the model's own when the agent has none.
+      ...effectiveLimits(a, storedModelContext(a.endpoint?.modelContextTokens, a.selectedModel)),
       temperature:
         typeof a.temperature === "number" && Number.isFinite(a.temperature) ? a.temperature : null,
-      maxResponseTokens:
-        typeof a.maxResponseTokens === "number" && Number.isFinite(a.maxResponseTokens)
-          ? a.maxResponseTokens
-          : null,
       voice: a.voice ?? null,
       enabled: Boolean(a.enabled),
       endpoint: {

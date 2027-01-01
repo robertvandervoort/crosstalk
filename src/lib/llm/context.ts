@@ -5,10 +5,50 @@ export type TokenEstimate = {
   perMessage: number[];
 };
 
-// Best-effort heuristic: ~4 chars/token for English-ish text, plus small per-message overhead.
+// Words, capitals, digits, East Asian signs, other letters outside ASCII, punctuation, wide space.
+const PIECES =
+  /([A-Z]?[a-z]+)|([A-Z]+)|(\s?\d)|([\u2e80-\uffff])|([\u0080-\u2e7f])|([!-/:-@[-`{-~]+)|\s{2,}/g;
+
+/**
+ * A guess that is rather too high than too low. Counting four characters per token is fine for
+ * English, but tool results are often JSON with ids and dates, which takes twice as many tokens.
+ */
 export function estimateTokensForText(text: string): number {
-  if (!text) return 0;
-  return Math.ceil(text.length / 4);
+  let tokens = 0;
+  for (const [piece, word, capitals, digit, eastAsian, letter, signs] of text.matchAll(PIECES)) {
+    if (word) tokens += Math.max(1, word.length / 5);
+    else if (capitals || signs) tokens += Math.max(1, piece.length / 2);
+    else if (digit) tokens += digit.length;
+    else if (eastAsian) tokens += 0.8;
+    else if (letter) tokens += 0.6;
+    else tokens += 1;
+  }
+  return Math.ceil(tokens);
+}
+
+/** Cuts a text to about this many tokens and says so at the end. */
+export function cutToTokens(text: string, maxTokens: number): string {
+  const tokens = estimateTokensForText(text);
+  if (tokens <= maxTokens) return text;
+  let keep = Math.floor((text.length * maxTokens) / tokens);
+  // Parts of a text differ in tokens per character, so the first guess can be too long.
+  while (keep > 0 && estimateTokensForText(text.slice(0, keep)) > maxTokens) keep = Math.floor(keep * 0.9);
+  return `${text.slice(0, keep)}\n[cut off here: the rest is too long]`;
+}
+
+/** Shortens the longest texts first, until all of them together fit. */
+export function cutAllToTokens(texts: string[], maxTokens: number): string[] {
+  const sizes = texts.map(estimateTokensForText);
+  let left = Math.max(0, maxTokens);
+  let share = Infinity;
+  const ascending = [...sizes].sort((a, b) => a - b);
+  for (const [i, size] of ascending.entries()) {
+    share = left / (ascending.length - i);
+    if (size > share) break;
+    left -= size;
+    share = Infinity;
+  }
+  return texts.map((t, i) => (sizes[i]! <= share ? t : cutToTokens(t, Math.floor(share))));
 }
 
 export function estimateTokensForMessages(messages: ChatMessage[]): TokenEstimate {
@@ -70,43 +110,28 @@ export function trimMessagesToContextWindow({
   const system = messages.find((m) => m.role === "system");
   const nonSystem = messages.filter((m) => m.role !== "system");
 
-  const keptReversed: ChatMessage[] = [];
   const baseMessages = system ? [system] : [];
-  let tokenBudget = estimateTokensForMessages(baseMessages).totalTokens;
+  let tokens = estimateTokensForMessages(baseMessages).totalTokens;
+  const keptReversed: ChatMessage[] = [];
   let wasTrimmed = false;
 
-  // Always keep the most recent message; if it alone exceeds the budget, truncate it.
-  if (nonSystem.length > 0) {
-    const last = nonSystem[nonSystem.length - 1];
-    keptReversed.push(last);
-    tokenBudget = estimateTokensForMessages([...baseMessages, last]).totalTokens;
-
-    if (tokenBudget > maxInputTokens) {
-      // Truncate the last message content to best-effort fit the remaining budget.
-      const overhead = 6 + 3; // message overhead + priming
-      const remainingForContent = Math.max(
-        1,
-        maxInputTokens - estimateTokensForMessages(baseMessages).totalTokens - overhead,
-      );
-      const maxChars = remainingForContent * 4;
-      const truncated: ChatMessage = {
-        ...last,
-        content: last.content.slice(0, Math.max(0, maxChars)),
-      };
-      keptReversed[0] = truncated;
-      tokenBudget = estimateTokensForMessages([...baseMessages, truncated]).totalTokens;
-      wasTrimmed = true;
+  for (let i = nonSystem.length - 1; i >= 0; i--) {
+    const message = nonSystem[i]!;
+    const size = estimateTokensForMessages([message]).perMessage[0]!;
+    if (tokens + size > maxInputTokens) {
+      // Always keep the two most recent messages, the turn cue and what it asks to reply to.
+      // The one that exceeds the budget is truncated.
+      const room = maxInputTokens - tokens - 20;
+      const isLast = keptReversed.length === 0;
+      if (isLast || (keptReversed.length === 1 && room > 50 && message.role !== "tool")) {
+        keptReversed.push({ ...message, content: cutToTokens(message.content, Math.max(1, room)) });
+        wasTrimmed = true;
+        if (isLast) continue;
+      }
+      break;
     }
-  }
-
-  // Add older messages until we hit the budget.
-  for (let i = nonSystem.length - 2; i >= 0; i--) {
-    const candidate = nonSystem[i];
-    const next = [...baseMessages, candidate, ...keptReversed.slice().reverse()];
-    const est = estimateTokensForMessages(next);
-    if (est.totalTokens > maxInputTokens) break;
-    keptReversed.push(candidate);
-    tokenBudget = est.totalTokens;
+    keptReversed.push(message);
+    tokens += size;
   }
 
   const kept = keptReversed.reverse();

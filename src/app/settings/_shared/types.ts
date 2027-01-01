@@ -15,6 +15,7 @@ export type EndpointPublic = {
   baseUrl: string | null;
   enabled: boolean;
   sortOrder: number;
+  modelContextTokens: Record<string, number | null> | null;
   hasApiKey: boolean;
 };
 
@@ -26,6 +27,7 @@ export type AgentPublic = {
   systemPrompt: string;
   selectedModel: string | null;
   contextWindowTokens: number | null;
+  modelContextTokens: number | null;
   temperature: number | null;
   maxResponseTokens: number | null;
   voice: string | null;

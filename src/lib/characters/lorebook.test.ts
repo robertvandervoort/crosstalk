@@ -56,9 +56,9 @@ describe("selectLore", () => {
   it("orders by insertion order and drops the lowest priority over budget", () => {
     const b = book(
       [
-        entry("late", { constant: true, insertionOrder: 20, priority: 5, content: "L".repeat(40) }),
-        entry("early", { constant: true, insertionOrder: 10, priority: 9, content: "E".repeat(40) }),
-        entry("extra", { constant: true, insertionOrder: 1, priority: 1, content: "X".repeat(40) }),
+        entry("late", { constant: true, insertionOrder: 20, priority: 5, content: "late ".repeat(8) }),
+        entry("early", { constant: true, insertionOrder: 10, priority: 9, content: "early ".repeat(8) }),
+        entry("extra", { constant: true, insertionOrder: 1, priority: 1, content: "extra ".repeat(8) }),
       ],
       { tokenBudget: 20 },
     );

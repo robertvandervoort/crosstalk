@@ -1,9 +1,10 @@
+import { estimateTokensForMessages } from "@/lib/llm/context";
 import type { ChatMessage, EndpointAdapter, StreamChatParams } from "@/lib/providers/types";
 
 import { clockTools } from "./clock";
 import { createInlineCallReader } from "./inlineCalls";
 import { sayDate, sayTime } from "./sayClock";
-import { streamChatWithTools, type ToolEvent } from "./run";
+import { estimateToolTokens, streamChatWithTools, type ToolEvent } from "./run";
 import type { Tool, ToolCall, ToolRecord } from "./types";
 
 describe("time and date tools", () => {
@@ -88,14 +89,15 @@ describe("a reply with tools", () => {
   const ask = (name: string): ToolCall => ({ id: "x", name, arguments: { q: 1 } });
   const tool = (run: Tool["run"]): Tool => ({ name: "look", description: "", inputSchema: {}, run });
 
-  async function reply(adapter: EndpointAdapter, tools: Tool[], maxResultChars = 100) {
+  async function reply(adapter: EndpointAdapter, tools: Tool[], contextWindowTokens: number | null = null, more: Partial<Pick<StreamChatParams, "messages" | "maxTokens">> = {}) {
     const used: ToolRecord[] = [];
     const events: ToolEvent[] = [];
     const stream = streamChatWithTools(adapter, {
       model: "m",
       messages: [{ role: "user", content: "hi" }],
       tools,
-      maxResultChars,
+      contextWindowTokens,
+      ...more,
       used,
       onTool: (e) => events.push(e),
     });
@@ -131,8 +133,75 @@ describe("a reply with tools", () => {
     expect((await reply(scripted([{ calls: [ask("nope")] }, { text: "ok" }]).adapter, [fail])).used[0]!.result).toContain(
       "Available: look",
     );
-    const long = await reply(scripted([{ calls: [ask("look")] }, { text: "ok" }]).adapter, [tool(async () => "z".repeat(500))]);
-    expect(long.used[0]!.result).toMatch(/^z{100}\n\[cut off/);
+    const long = await reply(scripted([{ calls: [ask("look")] }, { text: "ok" }]).adapter, [tool(async () => "z ".repeat(9000))]);
+    expect(long.used[0]!.result).toMatch(/^(z ){6000}\n\[cut off/);
+  });
+
+  const sizeOf = (r: StreamChatParams) =>
+    estimateTokensForMessages(r.messages).totalTokens + estimateToolTokens(r.tools ?? []) + (r.maxTokens ?? 0);
+  const big = JSON.stringify(Array.from({ length: 200 }, (_, i) => ({ id: `a1b2-${i}`, at: "2026-10-04T12:30", text: "sage green" })));
+
+  it("keeps every request inside the context, however much the tools return", async () => {
+    const { adapter, requests } = scripted([1, 2, 3, 4].map((n) => ({ calls: [1, 2, 3].map((c) => ({ ...ask("look"), arguments: { n, c } })) })).concat([{ text: "ok" } as never]));
+    const history: ChatMessage[] = [
+      { role: "system", content: "You are Marlow." },
+      ...Array.from({ length: 60 }, (_, i): ChatMessage => ({ role: i % 2 ? "assistant" : "user", content: `message ${i} ` + "about the harbour ".repeat(20) })),
+      { role: "user", content: "What colour did I choose?" },
+      { role: "user", content: "It is now your turn." },
+    ];
+    const { text, used } = await reply(adapter, [tool(async () => big)], 8192, { messages: history, maxTokens: 2048 });
+    expect(text).toBe("ok");
+    expect(used).toHaveLength(12);
+    expect(requests).toHaveLength(5);
+    for (const r of requests) {
+      expect(sizeOf(r)).toBeLessThanOrEqual(8192);
+      expect(r.maxTokens).toBeGreaterThanOrEqual(1024);
+      const texts = r.messages.map((m) => m.content);
+      expect(texts[0]).toBe("You are Marlow.");
+      expect(texts).toContain("What colour did I choose?");
+      expect(texts).toContain("It is now your turn.");
+    }
+    // A short result is left whole, and the long ones say that they were cut.
+    expect(requests[1]!.messages.filter((m) => m.role === "tool").every((m) => m.content.includes("cut off here"))).toBe(true);
+  });
+
+  it("makes the reply shorter before it cuts the question when tools take most of the context", async () => {
+    const { adapter, requests } = scripted([{ text: "ok" }]);
+    const wordy = { ...tool(async () => ""), description: "word ".repeat(2000) };
+    const messages: ChatMessage[] = [
+      { role: "user", content: "about the harbour ".repeat(8) },
+      { role: "user", content: "It is now your turn." },
+    ];
+    await reply(adapter, [wordy], 3000, { messages, maxTokens: 750 });
+    expect(requests[0]!.messages).toEqual(messages);
+    expect(requests[0]!.maxTokens).toBe(375);
+    await expect(reply(adapter, [wordy], 2500, { messages, maxTokens: 750 })).rejects.toThrow("switch off tools");
+  });
+
+  it("tries again with less when the server says that it is too long", async () => {
+    const { adapter, requests } = scripted([{ calls: [ask("look")] }, { text: "ok" }]);
+    const send = adapter.streamChat;
+    adapter.streamChat = async function* (params) {
+      if (sizeOf(params) > 3000) throw new Error("Chat request failed (400): This model's maximum context length is 3000 tokens. However, your prompt contains at least 3001 input tokens");
+      return yield* send(params);
+    };
+    for (const context of [8192, null]) {
+      requests.length = 0;
+      expect((await reply(adapter, [tool(async () => big)], context, { maxTokens: 1000 })).text).toBe("ok");
+      expect(requests).toHaveLength(2);
+    }
+  });
+
+  it("passes other errors on, and explains when the instructions alone are too long", async () => {
+    const { adapter } = scripted([{ text: "ok" }]);
+    await expect(reply(adapter, [], 2048, { messages: [{ role: "system", content: "word ".repeat(3000) }, { role: "user", content: "hi" }] })).rejects.toThrow("no room left");
+    let asked = 0;
+    adapter.streamChat = async function* () {
+      asked++;
+      throw new Error("Chat request failed (401): no key");
+    };
+    await expect(reply(adapter, [], 2048)).rejects.toThrow("no key");
+    expect(asked).toBe(1);
   });
 
   it("makes the model answer when it repeats itself or keeps going", async () => {

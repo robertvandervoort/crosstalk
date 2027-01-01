@@ -6,6 +6,8 @@ import { VOICES, voiceLabel } from "@/lib/voice/voices";
 import { AgentAvatar, agentAvatarUrl } from "@/components/agent-avatar";
 import { Button } from "@/components/ui/button";
 
+import { readTokens, storedModelContext } from "@/lib/llm/limits";
+
 import { api } from "../_shared/api";
 import {
   clampNumber,
@@ -24,6 +26,7 @@ import type {
 } from "../_shared/types";
 import { CharacterFields } from "./character-fields";
 import { ImportPanel } from "./import-panel";
+import { ContextField, ResponseField } from "./limit-fields";
 
 export function AgentsClient() {
   const [loading, setLoading] = React.useState(true);
@@ -126,6 +129,9 @@ export function AgentsClient() {
     try {
       const data = await api<{ models: ModelInfo[] }>(`/api/endpoints/${endpointId}/models`);
       setModelsByEndpointId((m) => ({ ...m, [endpointId]: data.models }));
+      // Loading the models also updates how much context they take.
+      const { endpoints: latest } = await api<{ endpoints: EndpointPublic[] }>("/api/endpoints");
+      setEndpoints((shown) => shown.map((e) => latest.find((l) => l.id === e.id) ?? e));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load models");
     }
@@ -166,6 +172,11 @@ export function AgentsClient() {
       .slice()
       .sort((a, b) => compareByFirstWord(a.name, b.name) || a.id.localeCompare(b.id));
   }, [endpoints]);
+
+  const draftModelMax = storedModelContext(
+    endpoints.find((e) => e.id === agentDraft.endpointId)?.modelContextTokens,
+    agentDraft.selectedModel,
+  );
 
   const agentsSorted = React.useMemo(() => {
     return agents
@@ -345,16 +356,11 @@ export function AgentsClient() {
                 )}
               </label>
 
-              <label className="grid gap-1 text-sm">
-                <span className="text-ink/80">Context window (tokens)</span>
-                <input
-                  className="h-10 rounded-md border border-ink/10 bg-well px-3 text-sm outline-none focus:border-ink/30"
-                  value={agentDraft.contextWindowTokens}
-                  onChange={(e) => setAgentDraft((d) => ({ ...d, contextWindowTokens: e.target.value }))}
-                  placeholder="(optional)"
-                  inputMode="numeric"
-                />
-              </label>
+              <ContextField
+                modelMax={draftModelMax}
+                value={agentDraft.contextWindowTokens}
+                onChange={(value) => setAgentDraft((d) => ({ ...d, contextWindowTokens: value }))}
+              />
             </div>
 
             <div className="grid gap-4">
@@ -401,16 +407,12 @@ export function AgentsClient() {
                 </div>
               </div>
 
-              <label className="grid gap-1 text-sm sm:max-w-[320px]">
-                <span className="text-ink/80">Response limit (tokens)</span>
-                <input
-                  className="h-10 rounded-md border border-ink/10 bg-well px-3 text-sm outline-none focus:border-ink/30"
-                  value={agentDraft.maxResponseTokens}
-                  onChange={(e) => setAgentDraft((d) => ({ ...d, maxResponseTokens: e.target.value }))}
-                  placeholder="(optional)"
-                  inputMode="numeric"
-                />
-              </label>
+              <ResponseField
+                modelMax={draftModelMax}
+                ownContext={agentDraft.contextWindowTokens}
+                value={agentDraft.maxResponseTokens}
+                onChange={(value) => setAgentDraft((d) => ({ ...d, maxResponseTokens: value }))}
+              />
 
               <label className="grid gap-1 text-sm sm:max-w-[320px]">
                 <span className="text-ink/80">Voice</span>
@@ -543,6 +545,12 @@ function AgentCard(props: {
   const a = props.agent;
   const models = props.modelsByEndpointId[a.endpointId];
   const desc = a.characterDescription?.trim();
+  const modelMax = storedModelContext(
+    props.endpoints.find((e) => e.id === a.endpointId)?.modelContextTokens,
+    a.selectedModel,
+  );
+  const [contextDraft, setContextDraft] = React.useState(String(a.contextWindowTokens ?? ""));
+  const [responseDraft, setResponseDraft] = React.useState(String(a.maxResponseTokens ?? ""));
   const [tempDraft, setTempDraft] = React.useState<string>(
     typeof a.temperature === "number" && Number.isFinite(a.temperature) ? formatTemperature(a.temperature) : "",
   );
@@ -682,33 +690,20 @@ function AgentCard(props: {
               </select>
             </label>
 
-            <label className="grid gap-1 text-sm">
-              <span className="text-ink/80">Context window (tokens)</span>
-              <input
-                className="h-10 rounded-md border border-ink/10 bg-well px-3 text-sm outline-none focus:border-ink/30"
-                defaultValue={a.contextWindowTokens ?? ""}
-                placeholder="(optional)"
-                inputMode="numeric"
-                onBlur={(e) => {
-                  const raw = e.target.value.trim();
-                  props.onPatch({ contextWindowTokens: raw ? Number(raw) : null });
-                }}
-              />
-            </label>
+            <ContextField
+              modelMax={modelMax}
+              value={contextDraft}
+              onChange={setContextDraft}
+              onBlur={() => props.onPatch({ contextWindowTokens: readTokens(contextDraft) })}
+            />
 
-            <label className="grid gap-1 text-sm">
-              <span className="text-ink/80">Response limit (tokens)</span>
-              <input
-                className="h-10 rounded-md border border-ink/10 bg-well px-3 text-sm outline-none focus:border-ink/30"
-                defaultValue={a.maxResponseTokens ?? ""}
-                placeholder="(optional)"
-                inputMode="numeric"
-                onBlur={(e) => {
-                  const raw = e.target.value.trim();
-                  props.onPatch({ maxResponseTokens: raw ? Number(raw) : null });
-                }}
-              />
-            </label>
+            <ResponseField
+              modelMax={modelMax}
+              ownContext={contextDraft}
+              value={responseDraft}
+              onChange={setResponseDraft}
+              onBlur={() => props.onPatch({ maxResponseTokens: readTokens(responseDraft) })}
+            />
 
             <label className="grid gap-1 text-sm">
               <span className="text-ink/80">Voice</span>

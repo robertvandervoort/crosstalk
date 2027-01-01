@@ -91,6 +91,8 @@ Reference: `prisma/schema.prisma`
 
 Endpoints are reusable: multiple agents can point at the same endpoint.
 
+- `modelContextTokens` (added 2027-01-01): the longest context of each model, as the server publishes it. It is read when the endpoint is connected, when its models are loaded, or at the first reply. See [Context limits](#context-limits)
+
 #### System Endpoint (utilities)
 
 Crosstalk also supports a single **System Endpoint** used for platform utilities (for example: summarization and background tasks). Unlike agents, the System Endpoint has a single global **model selection** that is not configured per-utility.
@@ -108,7 +110,7 @@ The System Endpoint also stores **discovered context metadata** for the selected
 - `name`, `characterDescription`
 - `systemPrompt`
 - `selectedModel`
-- LLM controls: `contextWindowTokens`, `temperature`, `maxResponseTokens`
+- LLM controls: `contextWindowTokens`, `temperature`, `maxResponseTokens`. The two limits may be empty, see [Context limits](#context-limits)
 - `voice`: speaker for spoken replies (`ethan`, `chelsie`, `aiden`), or null for text only. See [Voices](#voices-and-microphone)
 - `clock`: whether the agent may use the time and date tools. See [Tools and MCP servers](#tools-and-mcp-servers)
 - `enabled` + `sortOrder`
@@ -248,9 +250,16 @@ The chat UI provides a **Regenerate** button on each persisted assistant message
 
 Note: regenerating a historical message does **not** automatically regenerate or delete subsequent messages; it only replaces that message’s content.
 
-### Context trimming
+### Context limits
 
-Each agent is given the conversation history trimmed to fit its configured `contextWindowTokens`. Trimming uses a best-effort token estimate heuristic with a safety margin.
+Changed 2027-01-01. Reference: `src/lib/llm/limits.ts`, `src/lib/repos/modelContext.ts`, `src/lib/tools/run.ts`.
+
+- **The model's maximum** comes from the server: `max_model_len` (vLLM), `context_length` or `context_window` (OpenRouter, Groq and similar), `max_input_tokens` (Anthropic). Some servers publish none; an agent's own number is then used as it is.
+- **An agent's context** is the model's maximum when the field is empty. Its own number can be from 2048 up to that maximum. A higher one is lowered, on saving and on every reply, so an agent keeps working when its server is restarted with a shorter context.
+- **The response limit** is from 64 up to half of the agent's context. Empty means a quarter of it, at most 4096.
+- **Every request is made to fit**: instructions, tools, history, tool results and the reply together. The oldest messages are left out first; the newest message and the one it replies to always stay. Tool results are shortened, the longest first, and say so at the end. They get at least half of the free room.
+- Tokens are estimated, not counted. The estimate is careful with JSON, which takes about twice as many tokens per character as English. If the server still says that a request is too long, it is made shorter and sent again, up to three times.
+- When instructions and tools alone fill the context, the chat says so and what to change.
 
 When the System Endpoint’s context metadata is known, summarization uses that effective context (`loadedContextTokens` preferred) to compute safer chunk budgets, and the server clamps agent output token budgets to a **summarizable maximum** so single-message fallback summarization is always safe.
 
@@ -281,7 +290,7 @@ Added 2027-01-01. Reference: `src/lib/tools/**`, `src/lib/mcp/**`.
 - Crosstalk has no login. Anyone who can open it can use the connected servers, such as a server with private notes.
 - Known limits (Qwen3-Omni): it sometimes uses a tool it does not need, works out the weekday from an earlier answer, or starts a reply with its own name.
 - Tool use with Anthropic and Ollama has not been tried against the live services.
-- Docker Compose setups for a Qwen3-Omni server are in `deploy/qwen3-omni` (48 GB or more) and `deploy/qwen3-omni-32gb` (not yet running on such a card). Both share `deploy/qwen3-omni/prepare.py`, which downloads the weights or uses the folder in `QWEN3_OMNI_WEIGHTS`.
+- Docker Compose setups for a Qwen3-Omni server are in `deploy/qwen3-omni` (48 GB or more) and `deploy/qwen3-omni-32gb`. Both share `deploy/qwen3-omni/prepare.py`, which downloads the weights or uses the folder in `QWEN3_OMNI_WEIGHTS`.
 - Coverage: `src/lib/tools/tools.test.ts`, `src/lib/providers/openai_compatible.test.ts`, `tests/e2e/tools.spec.ts`.
 
 ### Autopilot behavior (AI-only loop)

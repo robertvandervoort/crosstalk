@@ -65,6 +65,8 @@ vi.mock("@/lib/repos/appSettings", () => ({
   getUserName: async () => "User",
 }));
 
+vi.mock("@/lib/repos/modelContext", () => ({ getSystemContext: async () => null }));
+
 vi.mock("@/lib/repos/endpoints", () => ({
   getEndpointForUse: async () => ({
     endpoint: { id: "ep1", name: "System EP", providerType: "OPENAI_COMPATIBLE" },

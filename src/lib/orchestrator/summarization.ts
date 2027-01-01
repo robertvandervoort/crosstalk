@@ -7,6 +7,7 @@ import type { ChatMessage, StreamChatParams } from "@/lib/providers/types";
 import { estimateTokensForMessages, estimateTokensForText } from "@/lib/llm/context";
 import { getSystemEndpointSettings, getUserName } from "@/lib/repos/appSettings";
 import { getEndpointForUse } from "@/lib/repos/endpoints";
+import { getSystemContext } from "@/lib/repos/modelContext";
 import { getConversationParticipants } from "@/lib/repos/conversationParticipants";
 import { getConversationSummaryByUpToMessageId, getLatestConversationSummary } from "@/lib/repos/conversationSummaries";
 import {
@@ -603,8 +604,7 @@ export async function generateConversationSummary({
     getUserName(),
     getMinActiveAgentContextWindowTokens(conversationId),
   ]);
-  const systemContextTokens =
-    systemSettings.loadedContextTokens ?? systemSettings.maxContextTokens ?? null;
+  const systemContextTokens = await getSystemContext(systemSettings);
   const budgets = computeSystemSummaryBudgets({
     systemContextTokens,
     minAgentContextWindowTokens: minCtx,

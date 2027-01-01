@@ -9,10 +9,10 @@ import {
   buildProviderMessagesForAgentTurn,
   sliceHistoryBeforeMessageId,
 } from "@/lib/orchestrator/prompting";
-import { trimMessagesToContextWindow } from "@/lib/llm/context";
 import { getAboutMe, getResponseGuidelines, getUserName } from "@/lib/repos/appSettings";
 import { getLatestConversationSummaryAtOrBeforeMessage } from "@/lib/repos/conversationSummaries";
 import { getEndpointForUse } from "@/lib/repos/endpoints";
+import { getAgentLimits } from "@/lib/repos/modelContext";
 import { createAdapterForEndpoint } from "@/lib/providers";
 import {
   chatPayloadMaxChars,
@@ -26,7 +26,7 @@ import {
   truncateText,
 } from "@/lib/observability/llm";
 import { emitChatMessageLog } from "@/lib/observability/chat";
-import { streamChatWithTools } from "@/lib/tools/run";
+import { firstRequest, streamChatWithTools } from "@/lib/tools/run";
 import { loadAgentTools } from "@/lib/tools/load";
 import type { ToolRecord } from "@/lib/tools/types";
 
@@ -217,6 +217,7 @@ export async function POST(
           ? `Conversation summary so far:\n${latestSummary.content.trim()}`
           : "";
 
+        const limits = await getAgentLimits(agent);
         const agentTools = await loadAgentTools(agent, body.timeZone);
         const built = buildProviderMessagesForAgentTurn({
           historyMessages,
@@ -234,11 +235,11 @@ export async function POST(
             : undefined,
         });
 
-        const trimmed = trimMessagesToContextWindow({
+        const trimmed = firstRequest({
           messages: built.messages,
-          contextWindowTokens:
-            agent.contextWindowTokens &&
-            Math.max(1, agent.contextWindowTokens - agentTools.estimatedTokens),
+          tools: agentTools.tools,
+          contextWindowTokens: limits.contextWindowTokens,
+          maxTokens: limits.maxResponseTokens ?? undefined,
         });
 
         send("message_regen_started", {
@@ -309,14 +310,13 @@ export async function POST(
                 consumed = await consumeStreamChat(
                   streamChatWithTools(adapter, {
                     tools: agentTools.tools,
-                    maxResultChars: agentTools.maxResultChars,
+                    contextWindowTokens: limits.contextWindowTokens,
                     used,
                     onTool: (tool) => send("message_regen_tool", { messageId, tool }),
                     model,
-                    messages: trimmed.messages,
+                    messages: built.messages,
                     temperature: typeof agent.temperature === "number" ? agent.temperature : undefined,
-                    maxTokens:
-                      typeof agent.maxResponseTokens === "number" ? agent.maxResponseTokens : undefined,
+                    maxTokens: limits.maxResponseTokens ?? undefined,
                     signal: abortController.signal,
                   }),
                   {

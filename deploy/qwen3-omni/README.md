@@ -43,8 +43,8 @@ is not changed. It has to be a copy of
 
 1. Settings > Endpoints: type vLLM, base URL `http://host.docker.internal:8091` (or
    `http://localhost:8091` when Crosstalk does not run in Docker).
-2. Settings > Agents: pick that endpoint and the model `qwen3-omni`, set the context window to 32768
-   (8192 for the 32 GB setup), and choose a voice.
+2. Settings > Agents: pick that endpoint and the model `qwen3-omni`, leave the context window and the
+   response limit empty, and choose a voice. Crosstalk asks the server how much context it has.
 
 No tool-call options are needed on the server: Crosstalk reads the model's tool requests itself.
 

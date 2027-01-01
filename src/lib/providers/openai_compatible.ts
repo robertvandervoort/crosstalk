@@ -13,7 +13,13 @@ import type { ToolCall, ToolDefinition } from "@/lib/tools/types";
 import { readAudioChunk } from "@/lib/voice/wav";
 
 type OpenAIModelListResponse = {
-  data?: Array<{ id: string }>;
+  // vLLM calls the longest context max_model_len. Other servers use one of the other names.
+  data?: Array<{
+    id: string;
+    max_model_len?: number | null;
+    context_length?: number | null;
+    context_window?: number | null;
+  }>;
 };
 
 type OpenAIChatCompletionChunk = {
@@ -114,11 +120,13 @@ export function createOpenAICompatibleAdapter(params: {
       }
 
       const json = (await res.json()) as OpenAIModelListResponse;
-      const ids = (json.data ?? [])
-        .map((m) => m.id)
-        .filter(Boolean)
-        .sort((a, b) => a.localeCompare(b));
-      return ids.map((id) => ({ id }));
+      return (json.data ?? [])
+        .filter((m) => m.id)
+        .map((m) => {
+          const contextTokens = m.max_model_len ?? m.context_length ?? m.context_window;
+          return contextTokens ? { id: m.id, contextTokens } : { id: m.id };
+        })
+        .sort((a, b) => a.id.localeCompare(b.id));
     },
 
     async transcribe({ model, wav, signal }): Promise<string> {

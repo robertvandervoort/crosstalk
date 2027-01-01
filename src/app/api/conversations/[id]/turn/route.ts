@@ -24,9 +24,9 @@ import {
   getLatestConversationSummary,
 } from "@/lib/repos/conversationSummaries";
 import { getEndpointForUse } from "@/lib/repos/endpoints";
+import { getAgentLimits, getSystemContext } from "@/lib/repos/modelContext";
 import { getConversationParticipants } from "@/lib/repos/conversationParticipants";
 import { createAdapterForEndpoint } from "@/lib/providers";
-import { trimMessagesToContextWindow } from "@/lib/llm/context";
 import {
   chatPayloadMaxChars,
   computeTokenCounts,
@@ -39,7 +39,7 @@ import {
   truncateText,
 } from "@/lib/observability/llm";
 import { emitChatMessageLog } from "@/lib/observability/chat";
-import { streamChatWithTools } from "@/lib/tools/run";
+import { firstRequest, streamChatWithTools } from "@/lib/tools/run";
 import { loadAgentTools } from "@/lib/tools/load";
 import type { ToolRecord } from "@/lib/tools/types";
 import { createSpeechPacer } from "@/lib/voice/pacing";
@@ -212,6 +212,11 @@ export async function POST(
           return;
         }
 
+        // From here on, these are the limits in use and not only the agent's own settings.
+        await Promise.all(
+          agentsInOrder.map(async (agent) => Object.assign(agent, await getAgentLimits(agent))),
+        );
+
         const characterById = await loadCharacters(agentsInOrder.map((a) => String(a.id)));
         const groupNames = agentsInOrder.map((a) => String(a.name || "").trim() || "AI");
 
@@ -226,10 +231,7 @@ export async function POST(
           return min === null ? v : Math.min(min, v);
         }, null);
         const systemEndpointSettings = await getSystemEndpointSettings();
-        const systemContextTokens =
-          systemEndpointSettings.loadedContextTokens ??
-          systemEndpointSettings.maxContextTokens ??
-          null;
+        const systemContextTokens = await getSystemContext(systemEndpointSettings);
         const safeAgentOutputTokensCap = systemContextTokens
           ? Math.max(
               256,
@@ -543,11 +545,15 @@ export async function POST(
                 : undefined,
               spokenReplyInstructions: voice ? SPOKEN_REPLY_INSTRUCTIONS : undefined,
             });
-            const trimmed = trimMessagesToContextWindow({
+            const maxTokens: number | undefined =
+              agent.maxResponseTokens && safeAgentOutputTokensCap
+                ? Math.min(agent.maxResponseTokens, safeAgentOutputTokensCap)
+                : (agent.maxResponseTokens ?? safeAgentOutputTokensCap ?? undefined);
+            const trimmed = firstRequest({
               messages: built.messages,
-              contextWindowTokens:
-                agent.contextWindowTokens &&
-                Math.max(1, agent.contextWindowTokens - agentTools.estimatedTokens),
+              tools: agentTools.tools,
+              contextWindowTokens: agent.contextWindowTokens,
+              maxTokens,
             });
 
             send("agent_started", {
@@ -611,26 +617,17 @@ export async function POST(
                     trimmed: trimmed.wasTrimmed,
                   });
 
-                  const agentMaxTokensRaw =
-                    typeof agent.maxResponseTokens === "number" ? agent.maxResponseTokens : undefined;
-                  const maxTokens =
-                    safeAgentOutputTokensCap !== null
-                      ? agentMaxTokensRaw === undefined
-                        ? safeAgentOutputTokensCap
-                        : Math.min(agentMaxTokensRaw, safeAgentOutputTokensCap)
-                      : agentMaxTokensRaw;
-
                   const used: ToolRecord[] = [];
                   let consumed;
                   try {
                     consumed = await consumeStreamChat(
                       streamChatWithTools(adapter!, {
                         tools: agentTools.tools,
-                        maxResultChars: agentTools.maxResultChars,
+                        contextWindowTokens: agent.contextWindowTokens,
                         used,
                         onTool: (tool) => send("agent_tool", { agentId: agent.id, tool }),
                         model: agent.selectedModel,
-                        messages: trimmed.messages,
+                        messages: built.messages,
                         temperature: typeof agent.temperature === "number" ? agent.temperature : undefined,
                         maxTokens,
                         signal: abortController.signal,

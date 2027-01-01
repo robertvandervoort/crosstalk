@@ -1,5 +1,4 @@
-import { getEndpointForUse } from "@/lib/repos/endpoints";
-import { createAdapterForEndpoint } from "@/lib/providers";
+import { connectEndpoint } from "@/lib/repos/modelContext";
 
 export const runtime = "nodejs";
 
@@ -9,10 +8,9 @@ export async function GET(
 ) {
   const { id } = await params;
   try {
-    const { endpoint, apiKey } = await getEndpointForUse(id);
-    const adapter = createAdapterForEndpoint({ endpoint, apiKey });
-    const models = await adapter.listModels();
-    return Response.json({ models });
+    const result = await connectEndpoint(id);
+    if (!result.ok) return new Response(result.message, { status: 502 });
+    return Response.json({ models: result.models });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Failed to load models";
     const status = message === "Endpoint not found" ? 404 : 502;
