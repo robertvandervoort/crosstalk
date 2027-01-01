@@ -6,12 +6,13 @@ the same 4-bit weights (about 28 GB); only the thinking part is 4-bit, the voice
 | Folder | GPU | What you get |
 | --- | --- | --- |
 | [`deploy/qwen3-omni`](.) | one NVIDIA GPU with 48 GB or more | up to 4 replies at a time, 32768 tokens of context, pictures |
-| [`deploy/qwen3-omni-32gb`](../qwen3-omni-32gb) | one NVIDIA GPU with 32 GB | 1 reply at a time, 8192 tokens of context, no pictures |
+| [`deploy/qwen3-omni-32gb`](../qwen3-omni-32gb) | one NVIDIA GPU with 32 GB | 1 reply at a time, 16384 tokens of context, no pictures |
 
 **How far these are tested:** the full-size settings run on an NVIDIA Jetson Thor with 128 GB of shared
 memory, where they use about 50 GB. The memory shares here are worked out from that and have not been
-run on a 48 GB card. The 32 GB setup runs on an RTX 5090 and fills it almost completely, so close
-everything else that uses the GPU first.
+run on a 48 GB card. The 32 GB setup runs on an RTX 5090 with 8192 tokens of context and fills it
+almost completely, so close everything else that uses the GPU first. Its 16384 tokens are new and not tried
+on such a card yet, see its README.
 
 You need Docker with NVIDIA GPU support (on Windows: Docker Desktop with WSL 2) and about 70 GB of disk.
 

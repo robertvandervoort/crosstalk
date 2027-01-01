@@ -1,5 +1,7 @@
-# All three stages on one 32 GB GPU: one reply at a time and 8192 tokens of context.
-# Runs on an RTX 5090, where it uses about 31 of 31.5 GB.
+# All three stages on one 32 GB GPU: one reply at a time and 16384 tokens of context.
+# With 8192 tokens and a 16-bit cache it runs on an RTX 5090, where it uses about 31 of 31.5 GB. The
+# 8-bit cache holds twice the context in the same room. NOT TRIED YET on such a card: README.md says
+# how to go back.
 base_config: qwen3_omni_moe.yaml
 connectors:
   connector_of_shared_memory:
@@ -10,24 +12,27 @@ connectors:
       codec_left_context_frames: 25
       codec_chunk_ramp: [4, 8, 16, 25]
 stages:
-  # Thinker, 4-bit: about 19.2 GiB without the part that looks at pictures. 8192 tokens need 0.75 GiB
-  # of cache on top, so a smaller share does not work.
+  # Thinker, 4-bit: about 19.2 GiB without the part that looks at pictures. At 8 bits, 16384 tokens
+  # need 793 MiB of cache. The size is fixed, so that it cannot take more.
   - stage_id: 0
     devices: "0"
     gpu_memory_utilization: 0.66
-    max_model_len: 8192
-    max_num_batched_tokens: 8192
+    kv_cache_dtype: int8_per_token_head
+    kv_cache_memory_bytes: 838860800 # 800 MiB
+    max_model_len: 16384
+    max_num_batched_tokens: 8192 # a longer prompt is read in two parts, which takes no extra memory
     max_num_seqs: 1
     enforce_eager: true
     moe_backend: marlin # the one that takes the 4-bit weights
     limit_mm_per_prompt: { image: 0, video: 0, audio: 1 }
   # Talker, 16-bit: weights of about 6.3 GiB. The server needs more than its share just to run, so the
-  # cache gets a fixed size, and the share no longer limits it. 8192 tokens need 160 MiB.
+  # cache gets a fixed size, and the share no longer limits it. At 8 bits, 16384 tokens need 165 MiB.
   - stage_id: 1
     devices: "0"
     gpu_memory_utilization: 0.235
-    kv_cache_memory_bytes: 268435456 # 256 MiB
-    max_model_len: 8192
+    kv_cache_dtype: int8_per_token_head
+    kv_cache_memory_bytes: 184549376 # 176 MiB
+    max_model_len: 16384
     max_num_batched_tokens: 8192
     max_num_seqs: 1
     enforce_eager: true
