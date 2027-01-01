@@ -10,8 +10,8 @@ the same 4-bit weights (about 28 GB); only the thinking part is 4-bit, the voice
 
 **How far these are tested:** the full-size settings run on an NVIDIA Jetson Thor with 128 GB of shared
 memory, where they use about 50 GB. The memory shares here are worked out from that and have not been
-run on a 48 GB card. The 32 GB setup is not running on such a card yet, see its README. It is tight and may run
-out of memory, so close everything else that uses the GPU first.
+run on a 48 GB card. The 32 GB setup runs on an RTX 5090 and fills it almost completely, so close
+everything else that uses the GPU first.
 
 You need Docker with NVIDIA GPU support (on Windows: Docker Desktop with WSL 2) and about 70 GB of disk.
 
