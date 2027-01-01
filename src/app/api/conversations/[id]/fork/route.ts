@@ -1,3 +1,5 @@
+import { Prisma } from "@prisma/client";
+
 import { prisma } from "@/lib/db";
 
 export const runtime = "nodejs";
@@ -65,6 +67,7 @@ export async function POST(
         agentId: true,
         role: true,
         content: true,
+        toolCalls: true,
         tokenEstimate: true,
         createdAt: true,
       },
@@ -78,6 +81,7 @@ export async function POST(
           agentId: m.agentId,
           role: m.role,
           content: m.content,
+          toolCalls: m.toolCalls ?? Prisma.DbNull,
           tokenEstimate: m.tokenEstimate,
           // Preserve timestamps for better provenance/debuggability; ordering is chronological.
           createdAt: m.createdAt,

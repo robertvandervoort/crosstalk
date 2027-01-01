@@ -1,0 +1,32 @@
+# Qwen3-Omni with speech for one 32 GB NVIDIA GPU. See README.md in this folder.
+# NOT YET TRIED on a 32 GB card: it is tight, and may run out of memory.
+services:
+  qwen3-omni:
+    image: vllm/vllm-omni:v0.34.0
+    ports:
+      - "127.0.0.1:8091:8091"
+    ipc: host
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    environment:
+      PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+    volumes:
+      - models:/models
+      - cache:/root/.cache
+      - ./deploy.yaml:/deploy.yaml:ro
+      - ./prepare.py:/prepare.py:ro
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - >-
+        python3 /prepare.py &&
+        exec vllm serve /models/qwen3-omni --omni --host 0.0.0.0 --port 8091
+        --served-model-name qwen3-omni --deploy-config /tmp/deploy.yaml
+        --init-timeout 1800 --stage-init-timeout 1800
+volumes:
+  models:
+  cache:

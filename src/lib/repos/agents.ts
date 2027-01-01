@@ -25,6 +25,8 @@ export type AgentPublic = AgentCharacterFields & {
   temperature: number | null;
   maxResponseTokens: number | null;
   voice: string | null;
+  clock: boolean;
+  mcpServerIds: string[];
   enabled: boolean;
   sortOrder: number;
   createdAt: Date;
@@ -53,6 +55,8 @@ export type AgentCreateInput = Partial<AgentCharacterFields> & {
   temperature?: number | null;
   maxResponseTokens?: number | null;
   voice?: string | null;
+  clock?: boolean;
+  mcpServerIds?: string[];
   enabled?: boolean;
   sortOrder?: number;
 };
@@ -66,6 +70,7 @@ const publicQuery = {
     endpoint: true,
     avatar: { select: { updatedAt: true } },
     lorebooks: { select: { lorebookId: true }, orderBy: { sortOrder: "asc" } },
+    mcpServers: { select: { mcpServerId: true } },
   },
 } satisfies Prisma.AgentDefaultArgs;
 
@@ -102,6 +107,8 @@ function toPublic(agent: Prisma.AgentGetPayload<typeof publicQuery>): AgentPubli
     temperature: agent.temperature ?? null,
     maxResponseTokens: agent.maxResponseTokens ?? null,
     voice: agent.voice,
+    clock: agent.clock,
+    mcpServerIds: agent.mcpServers.map((s) => s.mcpServerId),
     enabled: agent.enabled,
     sortOrder: agent.sortOrder,
     createdAt: agent.createdAt,
@@ -163,6 +170,8 @@ export async function createAgent(input: AgentCreateInput): Promise<AgentPublic>
       temperature: input.temperature ?? null,
       maxResponseTokens: input.maxResponseTokens ?? null,
       voice: input.voice ?? null,
+      clock: input.clock ?? false,
+      mcpServers: { create: (input.mcpServerIds ?? []).map((mcpServerId) => ({ mcpServerId })) },
       enabled: input.enabled ?? true,
       sortOrder: input.sortOrder ?? 0,
       nickname: input.nickname ?? null,
@@ -203,6 +212,12 @@ export async function updateAgent(
     data.maxResponseTokens =
       patch.maxResponseTokens === null ? null : Number(patch.maxResponseTokens);
   if (patch.voice !== undefined) data.voice = patch.voice;
+  if (patch.clock !== undefined) data.clock = patch.clock;
+  if (patch.mcpServerIds !== undefined)
+    data.mcpServers = {
+      deleteMany: {},
+      create: Array.from(new Set(patch.mcpServerIds)).map((mcpServerId) => ({ mcpServerId })),
+    };
   if (patch.enabled !== undefined) data.enabled = Boolean(patch.enabled);
   if (patch.sortOrder !== undefined) data.sortOrder = Number(patch.sortOrder);
 

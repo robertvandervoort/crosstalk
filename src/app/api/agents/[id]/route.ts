@@ -42,6 +42,8 @@ export async function PATCH(
     patch.maxResponseTokens =
       body.maxResponseTokens === null ? null : Number(body.maxResponseTokens);
   if (body.voice !== undefined) patch.voice = readVoice(body.voice);
+  if (body.clock !== undefined) patch.clock = Boolean(body.clock);
+  if (Array.isArray(body.mcpServerIds)) patch.mcpServerIds = body.mcpServerIds.map(String);
   if (body.enabled !== undefined) patch.enabled = Boolean(body.enabled);
   if (body.sortOrder !== undefined) patch.sortOrder = Number(body.sortOrder);
 

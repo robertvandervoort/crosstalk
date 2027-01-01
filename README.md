@@ -16,6 +16,7 @@ The UI is served on **port 54321**.
   - Set a **per-agent system prompt**
   - **Import character cards** from a file or link (SillyTavern/Chub/RisuAI PNG or JSON, CHARX, Backyard AI, LobeHub, Open WebUI) with portraits, scenarios, greetings and lorebooks, and **export** agents as PNG or JSON cards
   - Set a **character description** (display + participant selection)
+  - Switch on **tools**: time and date, and any **MCP server** added under Settings > Tools
 - **Test** endpoint connectivity (shows status + last tested time).
 - Run a conversation where:
   - The user goes first.

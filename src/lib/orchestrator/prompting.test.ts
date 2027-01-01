@@ -1,4 +1,8 @@
-import { buildProviderMessagesForAgentTurn, sliceHistoryBeforeMessageId } from "./prompting";
+import {
+  buildProviderMessagesForAgentTurn,
+  dbMessagesToMultiAgentChatMessages,
+  sliceHistoryBeforeMessageId,
+} from "./prompting";
 
 describe("prompting", () => {
   it("preserves assistant-role history, appends a final user turn cue, and composes the system prompt in order", () => {
@@ -62,6 +66,42 @@ describe("prompting", () => {
     expect(missing.index).toBe(-1);
     expect(missing.targetMessage).toBeNull();
     expect(missing.historyMessages).toEqual([]);
+  });
+
+  it("replays only the agent's own tool use, without the name in front of that reply", () => {
+    const toolCalls = [{ name: "look", arguments: {}, result: "blue", ok: true }];
+    const clock = [{ name: "get_current_time", arguments: {}, result: "1:37 PM", ok: true }];
+    const old = dbMessagesToMultiAgentChatMessages({
+      messages: [{ role: "ASSISTANT", content: "Past one.", agentId: "a1", toolCalls: clock }],
+      agentNameById: { a1: "Ann" },
+      userName: "Bo",
+      toolsOfAgentId: "a1",
+    });
+    expect(old[1]!.content).toMatch(/call the tool again/);
+    expect(old[1]!.content).not.toContain("1:37");
+    const built = buildProviderMessagesForAgentTurn({
+      historyMessages: [
+        { role: "ASSISTANT", content: "It is blue.", agentId: "a1", toolCalls },
+        { role: "ASSISTANT", content: "Blue indeed.", agentId: "a2", toolCalls },
+      ],
+      agentNameById: { a1: "Alice", a2: "Bob" },
+      userName: "Ryan",
+      agentName: "Alice",
+      scenarioText: "",
+      aboutMeBlock: "",
+      agentPrompt: "P",
+      responseGuidelinesBlock: "",
+      stopToolEnabled: false,
+      stopToolInstructions: "",
+      tools: { agentId: "a1", instructions: "HOWTO" },
+    });
+    expect(built.combinedSystemPrompt).toBe("P\n\nHOWTO");
+    expect(built.messages.slice(1, -1)).toEqual([
+      { role: "assistant", content: "", toolCalls: [{ id: "past_0_0", name: "look", arguments: {} }] },
+      { role: "tool", toolCallId: "past_0_0", content: "blue" },
+      { role: "assistant", content: "It is blue." },
+      { role: "assistant", content: "Bob: Blue indeed." },
+    ]);
   });
 });
 

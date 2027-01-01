@@ -41,6 +41,8 @@ export async function POST(request: Request) {
           ? null
           : Number(body.maxResponseTokens),
     voice: readVoice(body.voice),
+    clock: Boolean(body.clock),
+    mcpServerIds: Array.isArray(body.mcpServerIds) ? body.mcpServerIds.map(String) : [],
     enabled: body.enabled === undefined ? true : Boolean(body.enabled),
     sortOrder: typeof body.sortOrder === "number" ? body.sortOrder : Number(body.sortOrder ?? 0),
   });

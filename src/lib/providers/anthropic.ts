@@ -7,6 +7,7 @@ import type {
 } from "./types";
 
 import { parseSSE } from "@/lib/streaming/sse";
+import type { ToolCall } from "@/lib/tools/types";
 
 type AnthropicModelListResponse = {
   data?: Array<{ id: string; display_name?: string }>;
@@ -17,8 +18,16 @@ type AnthropicStreamEvent =
       type: "message_start";
       message?: { id?: string; usage?: { input_tokens?: number; output_tokens?: number } };
     }
-  | { type: "content_block_start" }
-  | { type: "content_block_delta"; delta?: { type?: string; text?: string } }
+  | {
+      type: "content_block_start";
+      index?: number;
+      content_block?: { type?: string; id?: string; name?: string };
+    }
+  | {
+      type: "content_block_delta";
+      index?: number;
+      delta?: { type?: string; text?: string; partial_json?: string };
+    }
   | { type: "content_block_stop" }
   | { type: "message_delta"; usage?: { output_tokens?: number } }
   | { type: "message_stop"; usage?: { input_tokens?: number; output_tokens?: number } }
@@ -28,17 +37,40 @@ function urlJoin(baseUrl: string, path: string): string {
   return new URL(path, baseUrl).toString();
 }
 
+type AnthropicBlock =
+  | { type: "text"; text: string }
+  | { type: "tool_use"; id: string; name: string; input: Record<string, unknown> }
+  | { type: "tool_result"; tool_use_id: string; content: string };
+
+type AnthropicMessage = { role: "user" | "assistant"; content: AnthropicBlock[] };
+
 function splitSystem(
   messages: ChatMessage[],
-): { system: string | undefined; messages: Array<{ role: "user" | "assistant"; content: Array<{ type: "text"; text: string }> }> } {
+): { system: string | undefined; messages: AnthropicMessage[] } {
   const systemParts: string[] = [];
-  const out: Array<{
-    role: "user" | "assistant";
-    content: Array<{ type: "text"; text: string }>;
-  }> = [];
+  const out: AnthropicMessage[] = [];
 
   for (const m of messages) {
     if (m.role === "system") systemParts.push(m.content);
+    else if (m.role === "tool") {
+      const block = { type: "tool_result" as const, tool_use_id: m.toolCallId, content: m.content };
+      // All results of one turn belong in the same user message.
+      const last = out[out.length - 1];
+      if (last?.role === "user" && last.content[0]?.type === "tool_result") last.content.push(block);
+      else out.push({ role: "user", content: [block] });
+    } else if (m.role === "assistant" && m.toolCalls?.length)
+      out.push({
+        role: "assistant",
+        content: [
+          ...(m.content ? [{ type: "text" as const, text: m.content }] : []),
+          ...m.toolCalls.map((c) => ({
+            type: "tool_use" as const,
+            id: c.id,
+            name: c.name,
+            input: c.arguments,
+          })),
+        ],
+      });
     else out.push({ role: m.role, content: [{ type: "text", text: m.content }] });
   }
 
@@ -83,10 +115,20 @@ export function createAnthropicAdapter(params: {
       temperature,
       maxTokens,
       signal,
+      tools,
+      toolChoice,
     }: StreamChatParams): AsyncGenerator<string, StreamChatResult, void> {
       let inputTokens: number | undefined = undefined;
       let outputTokens: number | undefined = undefined;
       let providerRequestId: string | undefined = undefined;
+
+      const calls = new Map<number, { id: string; name: string; json: string }>();
+      const toolCalls = (): ToolCall[] =>
+        [...calls.values()].map((c) => ({
+          id: c.id,
+          name: c.name,
+          arguments: c.json ? (JSON.parse(c.json) as Record<string, unknown>) : {},
+        }));
 
       const split = splitSystem(messages);
       const res = await fetch(urlJoin(baseUrl, "/v1/messages"), {
@@ -103,6 +145,16 @@ export function createAnthropicAdapter(params: {
           max_tokens: maxTokens ?? 1024,
           temperature,
           stream: true,
+          ...(tools?.length
+            ? {
+                tools: tools.map((t) => ({
+                  name: t.name,
+                  description: t.description,
+                  input_schema: t.inputSchema,
+                })),
+                tool_choice: { type: toolChoice ?? "auto" },
+              }
+            : {}),
         }),
         signal,
       });
@@ -135,7 +187,17 @@ export function createAnthropicAdapter(params: {
           if (Number.isFinite(ot)) outputTokens = ot;
         }
 
+        if (ev.type === "content_block_start" && ev.content_block?.type === "tool_use") {
+          calls.set(ev.index ?? 0, {
+            id: ev.content_block.id ?? "",
+            name: ev.content_block.name ?? "",
+            json: "",
+          });
+        }
+
         if (ev.type === "content_block_delta") {
+          const call = calls.get(ev.index ?? 0);
+          if (call) call.json += ev.delta?.partial_json ?? "";
           const deltaText = ev.delta?.text;
           if (deltaText) yield deltaText;
         }
@@ -161,7 +223,7 @@ export function createAnthropicAdapter(params: {
                       : undefined,
                 }
               : undefined;
-          return { usage, finishReason: "stop", providerRequestId };
+          return { usage, finishReason: "stop", providerRequestId, toolCalls: toolCalls() };
         }
       }
 
@@ -176,7 +238,7 @@ export function createAnthropicAdapter(params: {
                   : undefined,
             }
           : undefined;
-      return { usage, providerRequestId };
+      return { usage, providerRequestId, toolCalls: toolCalls() };
     },
   };
 }

@@ -8,6 +8,7 @@ const NAV_ITEMS: Array<{ label: string; href: string }> = [
   { label: "Agents", href: "/settings/agents" },
   { label: "Scenarios", href: "/settings/scenarios" },
   { label: "Lorebooks", href: "/settings/lorebooks" },
+  { label: "Tools", href: "/settings/tools" },
   { label: "Autopilot", href: "/settings/autopilot" },
   { label: "General", href: "/settings/general" },
 ];

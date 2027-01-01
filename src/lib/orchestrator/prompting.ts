@@ -1,12 +1,20 @@
 import type { LoreAtDepth } from "@/lib/characters/lorebook";
 import { withSystemPrompt } from "@/lib/providers";
 import type { ChatMessage } from "@/lib/providers/types";
+import { pastResult } from "@/lib/tools/clock";
+import { cutText } from "@/lib/tools/run";
+import { readToolRecords } from "@/lib/tools/types";
+
+/** Older tool results are repeated in the prompt only up to this length. */
+const PAST_RESULT_CHARS = 1500;
 
 export type DbMessageLike = {
   role: "USER" | "ASSISTANT" | "SYSTEM";
   content: string;
   agentId?: string | null;
   endpointId?: string | null;
+  /** Tools used for the message, as saved. */
+  toolCalls?: unknown;
 };
 
 export function sliceHistoryBeforeMessageId<T extends { id: string }>(params: {
@@ -23,10 +31,15 @@ export function dbMessagesToMultiAgentChatMessages(params: {
   messages: DbMessageLike[];
   agentNameById: Record<string, string>;
   userName: string;
+  /**
+   * The agent whose own past tool use is shown. Without it a model sees its old answer and
+   * repeats it instead of looking again.
+   */
+  toolsOfAgentId?: string;
 }): ChatMessage[] {
   const { messages, agentNameById, userName } = params;
 
-  return messages.map((m) => {
+  return messages.flatMap((m, index): ChatMessage | ChatMessage[] => {
     if (m.role === "USER") return { role: "user", content: `${userName}: ${m.content}` };
     if (m.role === "SYSTEM") return { role: "system", content: m.content };
 
@@ -36,7 +49,21 @@ export function dbMessagesToMultiAgentChatMessages(params: {
     const speakerId = m.agentId ?? m.endpointId;
     const speaker = speakerId ? agentNameById[String(speakerId)] : undefined;
     const prefix = speaker ? `${speaker}: ` : "AI: ";
-    return { role: "assistant", content: `${prefix}${m.content}` };
+    const reply: ChatMessage = { role: "assistant", content: `${prefix}${m.content}` };
+    const own = params.toolsOfAgentId !== undefined && m.agentId === params.toolsOfAgentId;
+    const used = own ? readToolRecords(m.toolCalls) : [];
+    if (!used.length) return reply;
+    const calls = used.map((t, i) => ({ id: `past_${index}_${i}`, name: t.name, arguments: t.arguments }));
+    return [
+      { role: "assistant", content: "", toolCalls: calls },
+      ...used.map((t, i): ChatMessage => ({
+        role: "tool",
+        toolCallId: calls[i]!.id,
+        content: cutText(pastResult(t.name, t.result), PAST_RESULT_CHARS),
+      })),
+      // No name here: after a tool result the model would copy it into its next reply.
+      { role: "assistant", content: m.content },
+    ];
   });
 }
 
@@ -75,6 +102,7 @@ export function composeCombinedSystemPrompt(params: {
   responseGuidelinesBlock: string;
   stopToolEnabled: boolean;
   stopToolInstructions: string;
+  toolInstructions?: string;
   spokenReplyInstructions?: string;
 }): string {
   const {
@@ -94,6 +122,7 @@ export function composeCombinedSystemPrompt(params: {
     agentPrompt,
     responseGuidelinesBlock,
     stopToolEnabled ? stopToolInstructions : "",
+    params.toolInstructions ?? "",
     params.spokenReplyInstructions ?? "",
   ]
     .filter((p) => p && String(p).trim())
@@ -112,6 +141,8 @@ export function buildProviderMessagesForAgentTurn(params: {
   responseGuidelinesBlock: string;
   stopToolEnabled: boolean;
   stopToolInstructions: string;
+  /** Set when the agent has tools. */
+  tools?: { agentId: string; instructions: string };
   /** Set when the reply is spoken aloud. */
   spokenReplyInstructions?: string;
   /** Agent instructions that belong after the chat history. */
@@ -137,6 +168,7 @@ export function buildProviderMessagesForAgentTurn(params: {
     messages: historyMessages,
     agentNameById,
     userName,
+    toolsOfAgentId: params.tools?.agentId,
   });
 
   const combinedSystemPrompt = composeCombinedSystemPrompt({
@@ -147,6 +179,7 @@ export function buildProviderMessagesForAgentTurn(params: {
     responseGuidelinesBlock,
     stopToolEnabled,
     stopToolInstructions,
+    toolInstructions: params.tools?.instructions,
     spokenReplyInstructions: params.spokenReplyInstructions,
   });
 

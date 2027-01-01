@@ -1,4 +1,4 @@
-import type { Message as DbMessage } from "@prisma/client";
+import type { Message as DbMessage, Prisma } from "@prisma/client";
 import { SpanStatusCode, trace } from "@opentelemetry/api";
 
 import { buildCharacterPrompt } from "@/lib/characters/characterPrompt";
@@ -39,6 +39,9 @@ import {
   truncateText,
 } from "@/lib/observability/llm";
 import { emitChatMessageLog } from "@/lib/observability/chat";
+import { streamChatWithTools } from "@/lib/tools/run";
+import { loadAgentTools } from "@/lib/tools/load";
+import type { ToolRecord } from "@/lib/tools/types";
 import { createSpeechPacer } from "@/lib/voice/pacing";
 import { readVoice, SPOKEN_REPLY_INSTRUCTIONS } from "@/lib/voice/voices";
 
@@ -49,6 +52,8 @@ type TurnRequestBody = {
   autopilot?: boolean;
   /** Characters that have a voice also speak their replies. */
   speak?: boolean;
+  /** The user's IANA time zone, for the time and date tools. */
+  timeZone?: string;
 };
 
 // How much speech may still be waiting to be heard when the next character starts.
@@ -520,6 +525,7 @@ export async function POST(
               aboutMeText,
               groupNames,
             });
+            const agentTools = await loadAgentTools(agent, body.timeZone);
             const built = buildProviderMessagesForAgentTurn({
               historyMessages: slicedHistory,
               agentNameById,
@@ -532,11 +538,16 @@ export async function POST(
               // The tool call is a line of JSON in the reply, which would be read out.
               stopToolEnabled: stopToolEnabled && !voice,
               stopToolInstructions: STOP_AUTOPILOT_TOOL_INSTRUCTIONS,
+              tools: agentTools.tools.length
+                ? { agentId: agent.id, instructions: agentTools.instructions }
+                : undefined,
               spokenReplyInstructions: voice ? SPOKEN_REPLY_INSTRUCTIONS : undefined,
             });
             const trimmed = trimMessagesToContextWindow({
               messages: built.messages,
-              contextWindowTokens: agent.contextWindowTokens,
+              contextWindowTokens:
+                agent.contextWindowTokens &&
+                Math.max(1, agent.contextWindowTokens - agentTools.estimatedTokens),
             });
 
             send("agent_started", {
@@ -609,10 +620,15 @@ export async function POST(
                         : Math.min(agentMaxTokensRaw, safeAgentOutputTokensCap)
                       : agentMaxTokensRaw;
 
+                  const used: ToolRecord[] = [];
                   let consumed;
                   try {
                     consumed = await consumeStreamChat(
-                      adapter!.streamChat({
+                      streamChatWithTools(adapter!, {
+                        tools: agentTools.tools,
+                        maxResultChars: agentTools.maxResultChars,
+                        used,
+                        onTool: (tool) => send("agent_tool", { agentId: agent.id, tool }),
                         model: agent.selectedModel,
                         messages: trimmed.messages,
                         temperature: typeof agent.temperature === "number" ? agent.temperature : undefined,
@@ -731,6 +747,7 @@ export async function POST(
                           endpointId: agent.endpointId,
                           agentId: agent.id,
                           content: finalText,
+                          toolCalls: used.length ? (used as Prisma.InputJsonValue[]) : undefined,
                           roundIndex: currentRoundIndex,
                         },
                       });

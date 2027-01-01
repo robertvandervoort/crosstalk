@@ -14,7 +14,8 @@ export function estimateTokensForText(text: string): number {
 export function estimateTokensForMessages(messages: ChatMessage[]): TokenEstimate {
   const perMessage = messages.map((m) => {
     const overhead = 6; // role + separators (very rough)
-    return overhead + estimateTokensForText(m.content);
+    const calls = m.role === "assistant" && m.toolCalls ? JSON.stringify(m.toolCalls) : "";
+    return overhead + estimateTokensForText(m.content) + estimateTokensForText(calls);
   });
   const totalTokens = perMessage.reduce((a, b) => a + b, 0) + 3; // priming
   return { totalTokens, perMessage };
@@ -109,6 +110,8 @@ export function trimMessagesToContextWindow({
   }
 
   const kept = keptReversed.reverse();
+  // A tool result is only valid after the request it answers.
+  while (kept.length > 1 && kept[0]!.role === "tool") kept.shift();
   const finalMessages = [...baseMessages, ...kept];
   const finalEst = estimateTokensForMessages(finalMessages);
 

@@ -68,6 +68,8 @@ model Agent {
   maxResponseTokens    Int?
   // Speaker name for replies that are spoken aloud. Null keeps the agent text only.
   voice                String?
+  // Lets the agent look up the time and date.
+  clock                Boolean  @default(false)
   enabled              Boolean  @default(true)
   sortOrder            Int      @default(0)
   createdAt            DateTime @default(now())
@@ -92,6 +94,7 @@ model Agent {
   defaultScenario Scenario?                 @relation(fields: [defaultScenarioId], references: [id], onDelete: SetNull)
   avatar          AgentAvatar?
   lorebooks       AgentLorebook[]
+  mcpServers      AgentMcpServer[]
   messages        Message[]
   participants    ConversationParticipant[]
 
@@ -163,6 +166,39 @@ model AgentLorebook {
 
   @@id([agentId, lorebookId])
   @@index([lorebookId])
+}
+
+// A server whose tools agents can use (Model Context Protocol over HTTP).
+model McpServer {
+  id             String    @id @default(cuid())
+  name           String
+  url            String
+  enabled        Boolean   @default(true)
+  // What the server says about itself and its tools, as of the last connect.
+  instructions   String    @default("")
+  tools          Json      @default("[]")
+  // Names of the tools that agents may use.
+  enabledTools   String[]  @default([])
+  connectedAt    DateTime?
+  // Encrypted JSON with the access key or the sign-in: see src/lib/repos/mcpServers.ts.
+  authCiphertext Bytes?
+  authNonce      Bytes?
+  authTag        Bytes?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  agents AgentMcpServer[]
+}
+
+model AgentMcpServer {
+  agentId     String
+  mcpServerId String
+
+  agent     Agent     @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  mcpServer McpServer @relation(fields: [mcpServerId], references: [id], onDelete: Cascade)
+
+  @@id([agentId, mcpServerId])
+  @@index([mcpServerId])
 }
 
 model AppSetting {
@@ -243,6 +279,8 @@ model Message {
   content        String
   tokenEstimate  Int?
   roundIndex     Int?
+  // Tools used for this reply: see ToolRecord in src/lib/tools/types.ts.
+  toolCalls      Json?
   createdAt      DateTime    @default(now())
 
   conversation  Conversation          @relation("ConversationMessages", fields: [conversationId], references: [id], onDelete: Cascade)

@@ -29,6 +29,8 @@ export type AgentPublic = {
   temperature: number | null;
   maxResponseTokens: number | null;
   voice: string | null;
+  clock: boolean;
+  mcpServerIds: string[];
   enabled: boolean;
   sortOrder: number;
   nickname: string | null;
@@ -85,6 +87,18 @@ export type LorebookPublic = {
   recursiveScanning: boolean;
   entries: LorebookEntryPublic[];
   agents: { id: string; name: string }[];
+};
+
+export type McpServerPublic = {
+  id: string;
+  name: string;
+  url: string;
+  enabled: boolean;
+  instructions: string;
+  tools: { name: string; description: string; readOnly: boolean }[];
+  enabledTools: string[];
+  connectedAt: string | null;
+  access: "none" | "key" | "signed-in";
 };
 
 export type ModelInfo = { id: string; label?: string };

@@ -5,16 +5,17 @@ import * as React from "react";
 import { AgentAvatar, agentAvatarUrl } from "@/components/agent-avatar";
 import { Button } from "@/components/ui/button";
 
-import type { AgentPublic, LorebookPublic, ScenarioPublic } from "../_shared/types";
+import type { AgentPublic, LorebookPublic, McpServerPublic, ScenarioPublic } from "../_shared/types";
 
 const TEXTAREA =
   "min-h-20 rounded-md border border-ink/10 bg-well px-3 py-2 text-sm outline-none focus:border-ink/30";
 
-/** Portrait, scenario, lorebooks, greetings and the other character settings of a saved agent. */
+/** Portrait, scenario, tools, lorebooks, greetings and the other character settings of a saved agent. */
 export function CharacterFields(props: {
   agent: AgentPublic;
   scenarios: ScenarioPublic[];
   lorebooks: LorebookPublic[];
+  mcpServers: McpServerPublic[];
   onPatch: (patch: Record<string, unknown>) => void;
   onAvatarChanged: () => void;
 }) {
@@ -92,6 +93,42 @@ export function CharacterFields(props: {
           <span className="text-xs text-ink-faint">Used when the chat has no scenario selected.</span>
         </label>
       </div>
+
+      <fieldset className="grid gap-2 text-sm">
+        <legend className="text-ink/80">Tools</legend>
+        <div className="flex flex-wrap gap-x-4 gap-y-2">
+          <label className="flex items-center gap-2 text-ink/80">
+            <input
+              type="checkbox"
+              className="h-4 w-4 accent-ink"
+              checked={a.clock}
+              onChange={(e) => props.onPatch({ clock: e.target.checked })}
+            />
+            Time and date
+          </label>
+          {props.mcpServers.map((s) => (
+            <label key={s.id} className="flex items-center gap-2 text-ink/80">
+              <input
+                type="checkbox"
+                className="h-4 w-4 accent-ink"
+                checked={a.mcpServerIds.includes(s.id)}
+                onChange={(e) =>
+                  props.onPatch({
+                    mcpServerIds: e.target.checked
+                      ? [...a.mcpServerIds, s.id]
+                      : a.mcpServerIds.filter((id) => id !== s.id),
+                  })
+                }
+              />
+              {s.name}
+              {!s.enabled ? " (disabled)" : s.enabledTools.length ? "" : " (no tools switched on)"}
+            </label>
+          ))}
+        </div>
+        <p className="text-xs text-ink-faint">
+          The model has to support tool use. Add more in Settings → Tools.
+        </p>
+      </fieldset>
 
       <fieldset className="grid gap-2 text-sm">
         <legend className="text-ink/80">Lorebooks</legend>

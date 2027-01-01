@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { SpanStatusCode, trace } from "@opentelemetry/api";
 
 import { buildCharacterPrompt } from "@/lib/characters/characterPrompt";
@@ -25,12 +26,17 @@ import {
   truncateText,
 } from "@/lib/observability/llm";
 import { emitChatMessageLog } from "@/lib/observability/chat";
+import { streamChatWithTools } from "@/lib/tools/run";
+import { loadAgentTools } from "@/lib/tools/load";
+import type { ToolRecord } from "@/lib/tools/types";
 
 export const runtime = "nodejs";
 
 type MessagesPostBody = {
   action?: string;
   messageId?: string;
+  /** The user's IANA time zone, for the time and date tools. */
+  timeZone?: string;
 };
 
 function sseEncode(event: string, data: unknown): Uint8Array {
@@ -211,6 +217,7 @@ export async function POST(
           ? `Conversation summary so far:\n${latestSummary.content.trim()}`
           : "";
 
+        const agentTools = await loadAgentTools(agent, body.timeZone);
         const built = buildProviderMessagesForAgentTurn({
           historyMessages,
           agentNameById,
@@ -222,11 +229,16 @@ export async function POST(
           responseGuidelinesBlock,
           stopToolEnabled: false,
           stopToolInstructions: "",
+          tools: agentTools.tools.length
+            ? { agentId: agent.id, instructions: agentTools.instructions }
+            : undefined,
         });
 
         const trimmed = trimMessagesToContextWindow({
           messages: built.messages,
-          contextWindowTokens: agent.contextWindowTokens,
+          contextWindowTokens:
+            agent.contextWindowTokens &&
+            Math.max(1, agent.contextWindowTokens - agentTools.estimatedTokens),
         });
 
         send("message_regen_started", {
@@ -291,10 +303,15 @@ export async function POST(
                 trimmed: trimmed.wasTrimmed,
               });
 
+              const used: ToolRecord[] = [];
               let consumed;
               try {
                 consumed = await consumeStreamChat(
-                  adapter.streamChat({
+                  streamChatWithTools(adapter, {
+                    tools: agentTools.tools,
+                    maxResultChars: agentTools.maxResultChars,
+                    used,
+                    onTool: (tool) => send("message_regen_tool", { messageId, tool }),
                     model,
                     messages: trimmed.messages,
                     temperature: typeof agent.temperature === "number" ? agent.temperature : undefined,
@@ -410,6 +427,7 @@ export async function POST(
                     where: { id: messageId },
                     data: {
                       content: finalText,
+                      toolCalls: used.length ? (used as Prisma.InputJsonValue[]) : Prisma.DbNull,
                       role: "ASSISTANT",
                       agentId: agent.id,
                       endpointId: agent.endpointId,

@@ -14,6 +14,8 @@ import { Button } from "@/components/ui/button";
 import { ConversationTitleEditor } from "@/components/conversation-title-editor";
 import { StickToBottom, type StickToBottomHandle } from "@/components/stick-to-bottom";
 import { normalizeMathDelimiters } from "@/lib/markdown/math";
+import type { ToolEvent } from "@/lib/tools/run";
+import { readToolRecords } from "@/lib/tools/types";
 import { SpeechPlayer } from "@/lib/voice/player";
 import { startRecording, type Microphone, type Recording } from "@/lib/voice/recorder";
 import {
@@ -29,6 +31,7 @@ type DbMessage = {
   agentId: string | null;
   role: "USER" | "ASSISTANT" | "SYSTEM";
   content: string;
+  toolCalls?: unknown;
   createdAt: string;
   agent?: { name: string; avatar?: { updatedAt: string } | null } | null;
 };
@@ -74,6 +77,7 @@ type RenderMessage = {
   messageId?: string;
   createdAt?: string;
   content: string;
+  tools?: ToolEvent[];
   streaming?: boolean;
   error?: boolean;
 };
@@ -277,7 +281,40 @@ function toRenderMessages(db: DbMessage[]): RenderMessage[] {
         ? agentAvatarUrl(m.agentId, new Date(m.agent.avatar.updatedAt).getTime())
         : null,
     content: m.content,
+    tools: readToolRecords(m.toolCalls).map((t, i) => ({
+      id: `${m.id}-${i}`,
+      name: t.name,
+      arguments: t.arguments,
+      status: t.ok ? "done" : "failed",
+      result: t.result,
+    })),
   }));
+}
+
+/** Adds a tool use to a message, or updates the one that is already shown. */
+function withTool(tools: ToolEvent[] | undefined, tool: ToolEvent): ToolEvent[] {
+  return [...(tools ?? []).filter((t) => t.id !== tool.id), tool];
+}
+
+function ToolUse({ tool }: { tool: ToolEvent }) {
+  const hasArguments = Object.keys(tool.arguments).length > 0;
+  return (
+    <details className="mb-2 rounded-lg border border-ink/10 bg-ink/5 px-2 py-1 text-xs text-ink/70">
+      <summary className="cursor-pointer">
+        {tool.status === "running" ? "Using" : tool.status === "failed" ? "Could not use" : "Used"}{" "}
+        <span className="font-mono">{tool.name}</span>
+        {tool.status === "running" ? "…" : ""}
+      </summary>
+      {hasArguments ? (
+        <pre className="mt-1 whitespace-pre-wrap break-words">{JSON.stringify(tool.arguments, null, 2)}</pre>
+      ) : null}
+      {tool.status !== "running" ? (
+        <pre className="mt-1 max-h-60 overflow-y-auto whitespace-pre-wrap break-words border-t border-ink/10 pt-1">
+          {tool.result}
+        </pre>
+      ) : null}
+    </details>
+  );
 }
 
 const MessageBubble = React.memo(function MessageBubble(props: {
@@ -353,6 +390,8 @@ const MessageBubble = React.memo(function MessageBubble(props: {
           ) : null}
         </span>
       </div>
+
+      {m.tools?.map((t) => <ToolUse key={t.id} tool={t} />)}
 
       {m.role === "assistant" && !m.streaming && !m.error ? (
         <MarkdownMessage content={m.content} />
@@ -940,6 +979,7 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
       const body: Record<string, unknown> = {};
       if (text) body.userText = text;
       if (wantsAutopilot) body.autopilot = true;
+      body.timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
       if (hasVoices && voicesOnRef.current) {
         body.speak = true;
         playerRef.current ??= new SpeechPlayer(setSpeaking);
@@ -1001,6 +1041,16 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
         });
       };
 
+      const showTool = (agentId: string, tool: ToolEvent) => {
+        setMessages((prev) =>
+          prev.map((m, i) =>
+            i === prev.length - 1 && m.streaming && m.agentId === agentId
+              ? { ...m, tools: withTool(m.tools, tool) }
+              : m,
+          ),
+        );
+      };
+
       const finishAgent = (agentId: string) => {
         setMessages((prev) => {
           const next = prev.slice();
@@ -1047,6 +1097,8 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
             pushAgentMessageIfNeeded(String(data.agentId));
           } else if (event === "agent_delta") {
             appendDelta(String(data.agentId), String(data.delta ?? ""));
+          } else if (event === "agent_tool") {
+            showTool(String(data.agentId), data.tool as ToolEvent);
           } else if (event === "agent_audio") {
             if (voicesOnRef.current && !ac.signal.aborted) {
               playerRef.current?.enqueue(String(data.pcm), Number(data.sampleRate));
@@ -1231,7 +1283,7 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
     regenOriginalByMessageIdRef.current[messageId] = original;
     setMessages((prev) =>
       prev.map((m) =>
-        m.messageId === messageId ? { ...m, content: "", streaming: true } : m,
+        m.messageId === messageId ? { ...m, content: "", tools: [], streaming: true } : m,
       ),
     );
 
@@ -1255,7 +1307,11 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
       const res = await fetch(`/api/conversations/${conversationId}/messages`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "regenerate", messageId }),
+        body: JSON.stringify({
+          action: "regenerate",
+          messageId,
+          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        }),
         signal: ac.signal,
       });
       if (!res.ok || !res.body) {
@@ -1313,6 +1369,11 @@ export function ChatClient({ conversationId }: { conversationId: string }) {
 
           if (event === "message_regen_delta") {
             appendDelta(String(data.delta ?? ""));
+          } else if (event === "message_regen_tool") {
+            const tool = data.tool as ToolEvent;
+            setMessages((prev) =>
+              prev.map((m) => (m.messageId === messageId ? { ...m, tools: withTool(m.tools, tool) } : m)),
+            );
           } else if (event === "message_regen_finished") {
             finish();
           } else if (event === "message_regen_error") {

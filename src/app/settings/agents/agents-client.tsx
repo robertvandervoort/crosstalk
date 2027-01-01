@@ -18,6 +18,7 @@ import type {
   AgentPublic,
   EndpointPublic,
   LorebookPublic,
+  McpServerPublic,
   ModelInfo,
   ScenarioPublic,
 } from "../_shared/types";
@@ -40,6 +41,7 @@ export function AgentsClient() {
 
   const [scenarios, setScenarios] = React.useState<ScenarioPublic[]>([]);
   const [lorebooks, setLorebooks] = React.useState<LorebookPublic[]>([]);
+  const [mcpServers, setMcpServers] = React.useState<McpServerPublic[]>([]);
 
   const [showImport, setShowImport] = React.useState(false);
   const [showCreateAgent, setShowCreateAgent] = React.useState(false);
@@ -86,15 +88,17 @@ export function AgentsClient() {
     setLoading(true);
     setError(null);
     try {
-      const [eps, ags, settings, scs, books] = await Promise.all([
+      const [eps, ags, settings, scs, books, tools] = await Promise.all([
         api<{ endpoints: EndpointPublic[] }>("/api/endpoints"),
         api<{ agents: AgentPublic[] }>("/api/agents"),
         api<{ systemEndpoint?: { endpointId: string | null } }>("/api/settings"),
         api<{ scenarios: ScenarioPublic[] }>("/api/scenarios"),
         api<{ lorebooks: LorebookPublic[] }>("/api/lorebooks"),
+        api<{ servers: McpServerPublic[] }>("/api/mcp-servers"),
       ]);
       setScenarios(scs.scenarios);
       setLorebooks(books.lorebooks);
+      setMcpServers(tools.servers);
       const sysId = settings.systemEndpoint?.endpointId ?? null;
       setSystemEndpointId(sysId);
       setEndpoints(sysId ? eps.endpoints.filter((e) => e.id !== sysId) : eps.endpoints);
@@ -506,6 +510,7 @@ export function AgentsClient() {
                   onLoadModels={(endpointId) => void loadModels(endpointId)}
                   scenarios={scenarios}
                   lorebooks={lorebooks}
+                  mcpServers={mcpServers}
                   onRefresh={() => void refresh()}
                   onPatch={(patch) => void patchAgent(a.id, patch)}
                   onExport={(format) => void exportAgent(a.id, format)}
@@ -529,6 +534,7 @@ function AgentCard(props: {
   onLoadModels: (endpointId: string) => void;
   scenarios: ScenarioPublic[];
   lorebooks: LorebookPublic[];
+  mcpServers: McpServerPublic[];
   onRefresh: () => void;
   onPatch: (patch: Record<string, unknown>) => void;
   onExport: (format: "png" | "json") => void;
@@ -803,6 +809,7 @@ function AgentCard(props: {
             agent={a}
             scenarios={props.scenarios}
             lorebooks={props.lorebooks}
+            mcpServers={props.mcpServers}
             onPatch={props.onPatch}
             onAvatarChanged={props.onRefresh}
           />

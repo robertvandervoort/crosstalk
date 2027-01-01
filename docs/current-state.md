@@ -110,10 +110,17 @@ The System Endpoint also stores **discovered context metadata** for the selected
 - `selectedModel`
 - LLM controls: `contextWindowTokens`, `temperature`, `maxResponseTokens`
 - `voice`: speaker for spoken replies (`ethan`, `chelsie`, `aiden`), or null for text only. See [Voices](#voices-and-microphone)
+- `clock`: whether the agent may use the time and date tools. See [Tools and MCP servers](#tools-and-mcp-servers)
 - `enabled` + `sortOrder`
 - Character fields (added 2026-12-27 17:29 CST): `nickname`, `exampleDialogue`, `postHistoryInstructions`, `greetings`, `groupGreetings`, `creatorNotes` (never sent to the model), `tags`, `defaultScenarioId`
 - `sourceFormat` + `sourceCard`: the card an imported agent came from, kept unmodified (without its image)
 - `AgentAvatar`: the portrait, stored in Postgres in its own table so agent queries do not load image bytes
+
+### MCP servers (added 2027-01-01)
+
+`McpServer` holds a tool server's address, its tools, the ones that are switched on, and its sign-in or access key (encrypted like API keys). `AgentMcpServer` links it to the agents that may use it. `Message.toolCalls` keeps the tools used for a reply, with their results.
+
+The `20270101120000_tools` migration also handles a database that was used with the old, unmerged `MCP` branch: servers, access keys, tool choices and agent links are copied over, and the old tables stay as `OldMcpServer`, `OldAgentMcpServer` and `OldAgentMcpTool`. Not carried over: servers run as a local program, and secrets sent in a custom header. Tools are now chosen per server, so an agent can use every tool that any agent had.
 
 ### Lorebooks (added 2026-12-27 17:29 CST)
 
@@ -151,6 +158,9 @@ Reference: `src/app/api/**`
   - `GET /api/agents/:id/export?format=png|json` (download as a character card)
   - `GET|PUT|DELETE /api/agents/:id/avatar` (raw image body)
 - **Lorebooks**: `GET|POST /api/lorebooks`, `GET|PATCH|DELETE /api/lorebooks/:id`, `POST /api/lorebooks/:id/entries`, `PATCH|DELETE /api/lorebooks/:id/entries/:entryId`
+- **MCP servers**: `GET|POST /api/mcp-servers`, `PATCH|DELETE /api/mcp-servers/:id`
+  - `POST /api/mcp-servers/:id/connect` (reads the tools, or returns `authorizeUrl` when a sign-in is needed)
+  - `GET /api/mcp-servers/callback` (return address of the sign-in page)
 - **Scenarios**: `GET|POST /api/scenarios`, `GET|PATCH|DELETE /api/scenarios/:id`
 - **Conversations**:
   - `GET|POST /api/conversations`
@@ -174,6 +184,7 @@ The `/turn` endpoint streams a sequence of JSONL/SSE events such as:
 - `agent_started`
 - `agent_delta`
 - `agent_audio` (`{ agentId, sampleRate, pcm }`, base64 mono 16-bit PCM; only for spoken replies)
+- `agent_tool` (`{ agentId, tool }`: a tool was started, or is done or failed with its result)
 - `agent_finished`
 - `agent_error`
 - `stopped`
@@ -189,7 +200,8 @@ For each agent response, the combined system prompt is:
 4. **Agent system prompt** (character/persona), with triggered lorebook entries before and after it, then the example dialogue
 5. **Response guidelines** (global response-format/style preferences from Settings > General, if set)
 6. **Autopilot stop-tool instructions** (only if autopilot is enabled *and* the tool is enabled in settings, and never for a spoken reply)
-7. **Spoken reply instructions** (only when the reply is spoken: plain sentences, no Markdown)
+7. **Tool instructions** (only for agents with tools: how to use them, plus what each MCP server says about its own)
+8. **Spoken reply instructions** (only when the reply is spoken: plain sentences, no Markdown)
 
 Outside the system prompt, lorebook entries with a chat depth are inserted into the history as `[Background: ...]` user messages, and the agent's **post-history instructions** follow the turn cue in the last message.
 
@@ -256,6 +268,22 @@ Added 2026-12-31 13:53 CST. Needs an endpoint that serves Qwen3-Omni with vLLM-O
 - The stop-autopilot tool is left out for spoken replies, because its JSON line would be read aloud. A chat where every agent speaks runs on autopilot until the user stops it.
 - Coverage: `src/lib/voice/voice.test.ts`, `src/lib/providers/openai_compatible.test.ts`, `tests/e2e/voice.spec.ts`.
 
+### Tools and MCP servers
+
+Added 2027-01-01. Reference: `src/lib/tools/**`, `src/lib/mcp/**`.
+
+- **Loop** (`run.ts`): the model asks for tools, Crosstalk runs them and asks again, up to 4 rounds. If the model repeats itself or runs out of rounds, the last request holds the results as plain text and offers no tools.
+- **Time and date** (`clock.ts`): switched on per agent. The user's time zone comes from the browser. Results also give the time in words, because Qwen3-Omni garbles digits when it speaks.
+- **MCP** (`src/lib/mcp/client.ts`): streamable HTTP only. Access is open, by access key (bearer), or by browser sign-in (OAuth with PKCE and dynamic client registration). New tools start switched on only when the server marks them read-only.
+- **Own history only**: an agent sees its own earlier tool use in the prompt, not that of others. Old time and date answers are hidden so that it asks again.
+- **vLLM without a tool-call parser** refuses `tool_choice: "auto"`. Crosstalk then sends `"none"`, which still shows the tools to the model, and reads the `<tool_call>` text itself (`inlineCalls.ts`). Qwen3-Omni therefore needs no special server options.
+- **Speech**: a request for a tool is never spoken. The request is ended as soon as the call is complete, so the reply starts about 1 to 2 seconds after the question instead of about half a second.
+- Crosstalk has no login. Anyone who can open it can use the connected servers, such as a server with private notes.
+- Known limits (Qwen3-Omni): it sometimes uses a tool it does not need, works out the weekday from an earlier answer, or starts a reply with its own name.
+- Tool use with Anthropic and Ollama has not been tried against the live services.
+- A trimmed Qwen3-Omni server for one 32 GB GPU is in `deploy/qwen3-omni-32gb` (not yet tried on such a card).
+- Coverage: `src/lib/tools/tools.test.ts`, `src/lib/providers/openai_compatible.test.ts`, `tests/e2e/tools.spec.ts`.
+
 ### Autopilot behavior (AI-only loop)
 
 When the client calls `/turn` with `autopilot: true`, the server runs a continuous AI loop:
@@ -310,6 +338,7 @@ Reference: `src/app/**`
 - `/settings/agents`: agents (characters), including **Import character** (file or link) and card export
 - `/settings/scenarios`: scenarios (shared chat context)
 - `/settings/lorebooks`: lorebooks and their entries, including lorebook file import
+- `/settings/tools`: MCP servers (add, connect or sign in, switch tools on and off). Each agent's own choice is under **Tools** in `/settings/agents`
 - `/settings/autopilot`: autopilot tool + notification preferences
 - `/settings/general`: global settings (user display name, about-me profile, response guidelines)
 - `/chat/[id]`: main chat view (scenario selector + participants panel on the left; transcript on the right). An empty chat offers the active agents' greetings
